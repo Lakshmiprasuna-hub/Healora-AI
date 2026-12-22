@@ -1,0 +1,6 @@
+{
+  "name": "VedaCare AI",
+  "description": "Intelligent Healthcare Administrative Automation Platform connecting patients, doctors, and hospital administrators through specialized AI agents.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

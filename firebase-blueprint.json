@@ -1,0 +1,561 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Authenticated user account and assigned role.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["patient", "doctor", "admin"] },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "Admin": {
+      "title": "Admin",
+      "description": "Explicitly provisioned platform administrator record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "scope": { "type": "string", "enum": ["platform", "hospital"] },
+        "assignedHospitalId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["uid", "email", "scope", "createdAt"]
+    },
+    "Patient": {
+      "title": "Patient",
+      "description": "Patient registration profile containing personal and medical details.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "patientCode": { "type": "string", "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "dob": { "type": "string", "maxLength": 20 },
+        "gender": { "type": "string", "enum": ["Female", "Male", "Non-binary", "Prefer not to say", ""] },
+        "mobile": { "type": "string", "maxLength": 24 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "state": { "type": "string", "maxLength": 80 },
+        "district": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 100 },
+        "address": { "type": "string", "maxLength": 400 },
+        "emergencyContact": { "type": "string", "maxLength": 160 },
+        "medicalNotes": { "type": "string", "maxLength": 1500 },
+        "selectedSymptoms": { "type": "array" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["ownerId", "patientCode", "fullName", "dob", "mobile", "email", "state", "district", "address", "emergencyContact", "createdAt", "updatedAt"]
+    },
+    "Hospital": {
+      "title": "Hospital",
+      "description": "Hospital directory record managed by authorized administrators.",
+      "type": "object",
+      "properties": {
+        "hospitalCode": { "type": "string", "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "address": { "type": "string", "maxLength": 400 },
+        "state": { "type": "string", "maxLength": 80 },
+        "district": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 100 },
+        "pinCode": { "type": "string", "maxLength": 12 },
+        "hospitalType": { "type": "string", "enum": ["Government", "Private", "Multi-Speciality"] },
+        "website": { "type": "string", "maxLength": 300 },
+        "verified": { "type": "boolean" },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 200 },
+        "facilities": { "type": "array" },
+        "departments": { "type": "array" },
+        "specialties": { "type": "array" },
+        "workingHours": { "type": "string", "maxLength": 160 },
+        "acceptedInsurance": { "type": "array" },
+        "insurancePlans": { "type": "array" },
+        "eligibleServices": { "type": "string", "maxLength": 500 },
+        "coverageConditions": { "type": "string", "maxLength": 600 },
+        "requiredDocuments": { "type": "array" },
+        "exclusions": { "type": "string", "maxLength": 500 },
+        "claimRequirements": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "description": { "type": "string", "maxLength": 600 },
+        "isDemoData": { "type": "boolean" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["hospitalCode", "name", "address", "state", "district", "phone", "email", "specialties", "workingHours", "status", "createdAt", "updatedAt"]
+    },
+    "Doctor": {
+      "title": "Doctor",
+      "description": "Doctor private account and credential verification record.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 200 },
+        "mobile": { "type": "string", "maxLength": 24 },
+        "qualification": { "type": "string", "maxLength": 160 },
+        "designation": { "type": "string", "maxLength": 120 },
+        "specialization": { "type": "string", "maxLength": 120 },
+        "hospitalId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hospitalName": { "type": "string", "maxLength": 160 },
+        "state": { "type": "string", "maxLength": 80 },
+        "district": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 100 },
+        "experienceYears": { "type": "number" },
+        "availableDays": { "type": "string", "maxLength": 120 },
+        "consultationHours": { "type": "string", "maxLength": 160 },
+        "consultationFee": { "type": "number" },
+        "availableSlots": { "type": "array" },
+        "registrationNumber": { "type": "string", "maxLength": 80 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "verified": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["pending", "active", "inactive", "rejected"] },
+        "isDemoData": { "type": "boolean" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["ownerId", "fullName", "email", "mobile", "designation", "specialization", "hospitalId", "state", "district", "experienceYears", "consultationHours", "registrationNumber", "verified", "status", "createdAt", "updatedAt"]
+    },
+    "DoctorProfile": {
+      "title": "DoctorProfile",
+      "description": "Publicly browsable non-PII profile for verified hospital doctors.",
+      "type": "object",
+      "properties": {
+        "doctorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "qualification": { "type": "string", "maxLength": 160 },
+        "designation": { "type": "string", "maxLength": 120 },
+        "specialization": { "type": "string", "maxLength": 120 },
+        "hospitalId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hospitalName": { "type": "string", "maxLength": 160 },
+        "experienceYears": { "type": "number" },
+        "availableDays": { "type": "string", "maxLength": 120 },
+        "consultationHours": { "type": "string", "maxLength": 160 },
+        "consultationFee": { "type": "number" },
+        "availableSlots": { "type": "array" },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "verified": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "isDemoData": { "type": "boolean" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["doctorId", "fullName", "designation", "specialization", "hospitalId", "consultationHours", "verified", "status", "updatedAt"]
+    },
+    "State": {
+      "title": "State",
+      "description": "Indian state or union territory reference record.",
+      "type": "object",
+      "properties": {
+        "stateId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "type": { "type": "string", "enum": ["state", "union_territory"] },
+        "districtCount": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["stateId", "name", "type", "districtCount", "status", "updatedAt"]
+    },
+    "District": {
+      "title": "District",
+      "description": "District belonging to an Indian state or union territory.",
+      "type": "object",
+      "properties": {
+        "districtId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "stateId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "stateName": { "type": "string", "maxLength": 120 },
+        "name": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["districtId", "stateId", "stateName", "name", "status", "updatedAt"]
+    },
+    "Specialty": {
+      "title": "Specialty",
+      "description": "Medical specialization reference record.",
+      "type": "object",
+      "properties": {
+        "specialtyId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["specialtyId", "name", "status", "updatedAt"]
+    },
+    "Symptom": {
+      "title": "Symptom",
+      "description": "Alphabetical A-Z searchable symptom reference mapped to active specializations.",
+      "type": "object",
+      "properties": {
+        "symptomId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "letter": { "type": "string", "maxLength": 2 },
+        "category": { "type": "string", "maxLength": 100 },
+        "specializations": { "type": "array" },
+        "description": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["symptomId", "name", "letter", "category", "specializations", "status", "updatedAt"]
+    },
+    "DoctorSymptom": {
+      "title": "DoctorSymptom",
+      "description": "Database relationship mapping symptoms to relevant doctors.",
+      "type": "object",
+      "properties": {
+        "linkId": { "type": "string", "maxLength": 128 },
+        "symptomId": { "type": "string", "maxLength": 128 },
+        "symptomName": { "type": "string", "maxLength": 120 },
+        "doctorId": { "type": "string", "maxLength": 128 },
+        "doctorName": { "type": "string", "maxLength": 120 },
+        "specialization": { "type": "string", "maxLength": 120 },
+        "hospitalId": { "type": "string", "maxLength": 128 },
+        "state": { "type": "string", "maxLength": 80 },
+        "district": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "isDemoData": { "type": "boolean" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["linkId", "symptomId", "symptomName", "doctorId", "doctorName", "specialization", "hospitalId", "state", "district", "status", "updatedAt"]
+    },
+    "HospitalSymptom": {
+      "title": "HospitalSymptom",
+      "description": "Database relationship mapping symptoms to hospitals offering relevant specializations.",
+      "type": "object",
+      "properties": {
+        "linkId": { "type": "string", "maxLength": 128 },
+        "symptomId": { "type": "string", "maxLength": 128 },
+        "symptomName": { "type": "string", "maxLength": 120 },
+        "hospitalId": { "type": "string", "maxLength": 128 },
+        "hospitalName": { "type": "string", "maxLength": 160 },
+        "state": { "type": "string", "maxLength": 80 },
+        "district": { "type": "string", "maxLength": 80 },
+        "specializations": { "type": "array" },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "isDemoData": { "type": "boolean" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["linkId", "symptomId", "symptomName", "hospitalId", "hospitalName", "state", "district", "specializations", "status", "updatedAt"]
+    },
+    "DoctorAvailability": {
+      "title": "DoctorAvailability",
+      "description": "Doctor consultation schedule and slot availability status.",
+      "type": "object",
+      "properties": {
+        "availabilityId": { "type": "string", "maxLength": 128 },
+        "doctorId": { "type": "string", "maxLength": 128 },
+        "hospitalId": { "type": "string", "maxLength": 128 },
+        "availableDays": { "type": "string", "maxLength": 120 },
+        "consultationHours": { "type": "string", "maxLength": 160 },
+        "availableSlots": { "type": "array" },
+        "status": { "type": "string", "enum": ["available", "busy", "unavailable"] },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["availabilityId", "doctorId", "hospitalId", "availableDays", "consultationHours", "availableSlots", "status", "updatedAt"]
+    },
+    "HospitalDoctor": {
+      "title": "HospitalDoctor",
+      "description": "Relationship mapping doctors to hospitals with specialization metadata.",
+      "type": "object",
+      "properties": {
+        "linkId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hospitalId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "doctorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hospitalName": { "type": "string", "maxLength": 160 },
+        "doctorName": { "type": "string", "maxLength": 120 },
+        "specialization": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "isDemoData": { "type": "boolean" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["linkId", "hospitalId", "doctorId", "status", "updatedAt"]
+    },
+    "DoctorLink": {
+      "title": "DoctorLink",
+      "description": "Verified email ownership link connecting a signed-in Google account UID to an admin-created doctor record.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "doctorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["ownerId", "doctorId", "email", "createdAt"]
+    },
+    "Appointment": {
+      "title": "Appointment",
+      "description": "Patient-doctor appointment with AI administrative summary and urgency decision support.",
+      "type": "object",
+      "properties": {
+        "appointmentCode": { "type": "string", "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "patientId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "patientCode": { "type": "string", "maxLength": 40 },
+        "patientName": { "type": "string", "maxLength": 120 },
+        "hospitalId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hospitalName": { "type": "string", "maxLength": 160 },
+        "doctorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "doctorName": { "type": "string", "maxLength": 120 },
+        "doctorSpecialization": { "type": "string", "maxLength": 120 },
+        "date": { "type": "string", "maxLength": 20 },
+        "slotTime": { "type": "string", "maxLength": 40 },
+        "slotKey": { "type": "string", "maxLength": 200, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "consultationType": { "type": "string", "enum": ["In-Person", "Teleconsultation"] },
+        "consultationFee": { "type": "number" },
+        "symptoms": { "type": "string", "maxLength": 1500 },
+        "selectedSymptoms": { "type": "array" },
+        "aiSummary": { "type": "string", "maxLength": 1500 },
+        "aiUrgencyFlag": { "type": "string", "enum": ["routine", "prompt_review", "potential_emergency", "unassessed"] },
+        "aiUrgencyReason": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "queued", "completed", "cancelled"] },
+        "insuranceChoice": { "type": "string", "enum": ["pending", "eligible", "not_eligible"] },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["appointmentCode", "patientId", "patientName", "hospitalId", "doctorId", "doctorName", "date", "slotTime", "slotKey", "consultationType", "status", "insuranceChoice", "createdAt", "updatedAt"]
+    },
+    "AppointmentSlot": {
+      "title": "AppointmentSlot",
+      "description": "Atomic reservation lock preventing duplicate bookings for a doctor, date, and time slot.",
+      "type": "object",
+      "properties": {
+        "doctorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hospitalId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "maxLength": 20 },
+        "slotTime": { "type": "string", "maxLength": 40 },
+        "appointmentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "patientId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["booked", "released"] },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["doctorId", "hospitalId", "date", "slotTime", "appointmentId", "patientId", "status", "createdAt"]
+    },
+    "InsuranceSubmission": {
+      "title": "InsuranceSubmission",
+      "description": "Patient insurance eligibility details submitted for hospital staff review.",
+      "type": "object",
+      "properties": {
+        "patientId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "appointmentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hospitalId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "provider": { "type": "string", "maxLength": 140 },
+        "policyNumber": { "type": "string", "maxLength": 80 },
+        "policyholderName": { "type": "string", "maxLength": 120 },
+        "memberId": { "type": "string", "maxLength": 80 },
+        "policyDetails": { "type": "string", "maxLength": 1000 },
+        "documentName": { "type": "string", "maxLength": 200 },
+        "extractedSummary": { "type": "string", "maxLength": 1000 },
+        "missingFields": { "type": "array" },
+        "reviewStatus": { "type": "string", "enum": ["submitted", "under_review", "verified", "declined"] },
+        "confirmedCoverageAmount": { "type": "number" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["patientId", "appointmentId", "hospitalId", "provider", "policyNumber", "policyholderName", "memberId", "reviewStatus", "createdAt", "updatedAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Hospital billing invoice calculated from confirmed insurance coverage and payments received.",
+      "type": "object",
+      "properties": {
+        "invoiceCode": { "type": "string", "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "patientId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "appointmentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hospitalId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hospitalName": { "type": "string", "maxLength": 160 },
+        "issuedDate": { "type": "string", "maxLength": 20 },
+        "currency": { "type": "string", "maxLength": 10 },
+        "totalAmount": { "type": "number" },
+        "confirmedInsuranceAmount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "dueAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["Pending", "Partially Paid", "Paid", "Under Insurance Review"] },
+        "description": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["invoiceCode", "patientId", "appointmentId", "hospitalId", "issuedDate", "currency", "totalAmount", "confirmedInsuranceAmount", "paidAmount", "dueAmount", "status", "createdAt", "updatedAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app notification entry with transparent email delivery status.",
+      "type": "object",
+      "properties": {
+        "recipientId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientRole": { "type": "string", "enum": ["patient", "doctor", "admin"] },
+        "title": { "type": "string", "maxLength": 160 },
+        "message": { "type": "string", "maxLength": 800 },
+        "type": { "type": "string", "maxLength": 60 },
+        "read": { "type": "boolean" },
+        "emailStatus": { "type": "string", "enum": ["not_configured", "sent", "failed", "skipped"] },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["recipientId", "recipientRole", "title", "message", "type", "read", "emailStatus", "createdAt"]
+    },
+    "AgentConfig": {
+      "title": "AgentConfig",
+      "description": "Operational state and execution counters for a platform AI agent.",
+      "type": "object",
+      "properties": {
+        "agentId": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "purpose": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["active", "paused", "disabled"] },
+        "successCount": { "type": "number" },
+        "failureCount": { "type": "number" },
+        "pendingCount": { "type": "number" },
+        "lastActivityAt": { "type": "string", "maxLength": 40 },
+        "lastError": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["agentId", "name", "purpose", "status", "successCount", "failureCount", "pendingCount", "updatedAt"]
+    },
+    "AgentLog": {
+      "title": "AgentLog",
+      "description": "Execution log record emitted by an AI agent run.",
+      "type": "object",
+      "properties": {
+        "agentId": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agentName": { "type": "string", "maxLength": 120 },
+        "action": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["success", "failed", "blocked"] },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 600 },
+        "latencyMs": { "type": "number" },
+        "errorMessage": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["agentId", "agentName", "action", "status", "actorUid", "summary", "latencyMs", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only security and administrative audit record.",
+      "type": "object",
+      "properties": {
+        "action": { "type": "string", "maxLength": 120 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorRole": { "type": "string", "enum": ["patient", "doctor", "admin"] },
+        "targetType": { "type": "string", "maxLength": 80 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["action", "actorUid", "actorRole", "targetType", "targetId", "createdAt"]
+    },
+    "HospitalAnnouncement": {
+      "title": "HospitalAnnouncement",
+      "description": "Platform or hospital announcements visible to patients and doctors.",
+      "type": "object",
+      "properties": {
+        "hospitalId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "message": { "type": "string", "maxLength": 800 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["hospitalId", "title", "message", "createdBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "User" },
+      "description": "Authenticated user account roles and metadata."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "Admin" },
+      "description": "Provisioned platform administrator accounts."
+    },
+    "/patients/{patientId}": {
+      "schema": { "$ref": "Patient" },
+      "description": "Patient registration records (PII restricted to owner and admin)."
+    },
+    "/hospitals/{hospitalId}": {
+      "schema": { "$ref": "Hospital" },
+      "description": "Hospital directory records."
+    },
+    "/states/{stateId}": {
+      "schema": { "$ref": "State" },
+      "description": "Indian states and union territories reference collection."
+    },
+    "/districts/{districtId}": {
+      "schema": { "$ref": "District" },
+      "description": "Indian districts mapped to parent states."
+    },
+    "/specialties/{specialtyId}": {
+      "schema": { "$ref": "Specialty" },
+      "description": "Medical specialties reference collection."
+    },
+    "/symptoms/{symptomId}": {
+      "schema": { "$ref": "Symptom" },
+      "description": "A-Z searchable symptom catalog mapped to active medical specializations."
+    },
+    "/doctorSymptoms/{linkId}": {
+      "schema": { "$ref": "DoctorSymptom" },
+      "description": "Mappings linking symptoms to relevant doctors."
+    },
+    "/hospitalSymptoms/{linkId}": {
+      "schema": { "$ref": "HospitalSymptom" },
+      "description": "Mappings linking symptoms to relevant hospitals."
+    },
+    "/doctorAvailability/{availabilityId}": {
+      "schema": { "$ref": "DoctorAvailability" },
+      "description": "Doctor consultation days, hours, and time slot availability."
+    },
+    "/hospital_doctors/{linkId}": {
+      "schema": { "$ref": "HospitalDoctor" },
+      "description": "Hospital-to-doctor relationship mapping collection."
+    },
+    "/doctors/{doctorId}": {
+      "schema": { "$ref": "Doctor" },
+      "description": "Private doctor registration and verification records."
+    },
+    "/doctorProfiles/{doctorId}": {
+      "schema": { "$ref": "DoctorProfile" },
+      "description": "Public non-PII doctor profiles for verified doctors."
+    },
+    "/doctorLinks/{userId}": {
+      "schema": { "$ref": "DoctorLink" },
+      "description": "Verified email links mapping Google Sign-In UIDs to admin-created doctor records."
+    },
+    "/appointments/{appointmentId}": {
+      "schema": { "$ref": "Appointment" },
+      "description": "Appointments between patients and doctors."
+    },
+    "/appointmentSlots/{slotKey}": {
+      "schema": { "$ref": "AppointmentSlot" },
+      "description": "Atomic slot locks to prevent double booking."
+    },
+    "/insuranceSubmissions/{submissionId}": {
+      "schema": { "$ref": "InsuranceSubmission" },
+      "description": "Patient insurance submissions for hospital review."
+    },
+    "/invoices/{invoiceId}": {
+      "schema": { "$ref": "Invoice" },
+      "description": "Billing invoices calculated from confirmed coverage and payments."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "Notification" },
+      "description": "In-app notification entries."
+    },
+    "/agentConfigs/{agentId}": {
+      "schema": { "$ref": "AgentConfig" },
+      "description": "AI agent operational configuration states."
+    },
+    "/agentLogs/{logId}": {
+      "schema": { "$ref": "AgentLog" },
+      "description": "AI agent execution logs."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "AuditLog" },
+      "description": "Audit logs for key administrative and appointment actions."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "HospitalAnnouncement" },
+      "description": "Hospital announcements."
+    }
+  }
+}
