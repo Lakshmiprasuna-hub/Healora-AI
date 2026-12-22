@@ -31,9 +31,9 @@ const SAFETY_DISCLAIMER =
 const CLEAN_FORMAT_INSTRUCTION =
   'FORMATTING RULES: Return clean, readable plain text only. Do NOT use Markdown symbols such as ***, ###, ##, #, **bold**, *italic*, backticks, code fences, raw JSON, or emojis. Use simple headings, short paragraphs, and numbered lists (1., 2., 3.). Keep responses brief and concise (under 140 words unless listing records).';
 
-const GEMINI_TIMEOUT_MS = 4500;
+const GEMINI_TIMEOUT_MS = 12000;
 const RATE_LIMIT_COOLDOWN_MS = 5 * 60 * 1000;
-const TRANSIENT_ERROR_COOLDOWN_MS = 30 * 1000;
+const TRANSIENT_ERROR_COOLDOWN_MS = 60 * 1000;
 let geminiCooldownUntil = 0;
 
 function canAttemptGemini(): boolean {
@@ -649,7 +649,7 @@ Set urgencyLevel to "potential_emergency" if symptoms suggest life-threatening r
           };
         } catch (geminiErr) {
           recordGeminiFailure(geminiErr);
-          console.warn('Symptom navigation falling back to catalog lookup:', geminiErr);
+          console.info(`[agent:${target.agentId}] Using catalog fallback (${geminiErr instanceof Error ? geminiErr.message.slice(0, 80) : 'unavailable'}).`);
         }
       }
 
@@ -733,7 +733,7 @@ Use urgencyFlag values: "routine", "prompt_review", or "potential_emergency".`,
           };
         } catch (geminiErr) {
           recordGeminiFailure(geminiErr);
-          console.warn('Appointment management agent using fallback:', geminiErr);
+          console.info(`[agent:${target.agentId}] Using fallback (${geminiErr instanceof Error ? geminiErr.message.slice(0, 80) : 'unavailable'}).`);
         }
       }
 
@@ -831,7 +831,7 @@ Do NOT claim insurance coverage is approved or guaranteed. Leave fields empty st
           };
         } catch (geminiErr) {
           recordGeminiFailure(geminiErr);
-          console.warn('Document intelligence agent using text fallback:', geminiErr);
+          console.info(`[agent:${target.agentId}] Using text fallback (${geminiErr instanceof Error ? geminiErr.message.slice(0, 80) : 'unavailable'}).`);
         }
       }
 
@@ -891,7 +891,7 @@ Do NOT claim insurance coverage is approved or guaranteed. Leave fields empty st
           };
         } catch (geminiErr) {
           recordGeminiFailure(geminiErr);
-          console.warn('Insurance processing agent using fallback:', geminiErr);
+          console.info(`[agent:${target.agentId}] Using fallback (${geminiErr instanceof Error ? geminiErr.message.slice(0, 80) : 'unavailable'}).`);
         }
       }
 
@@ -943,7 +943,7 @@ Do NOT claim insurance coverage is approved or guaranteed. Leave fields empty st
           };
         } catch (geminiErr) {
           recordGeminiFailure(geminiErr);
-          console.warn('Billing agent using fallback:', geminiErr);
+          console.info(`[agent:${target.agentId}] Using fallback (${geminiErr instanceof Error ? geminiErr.message.slice(0, 80) : 'unavailable'}).`);
         }
       }
 
@@ -1009,7 +1009,7 @@ CRITICAL SAFETY: Never diagnose diseases, never prescribe medications, and never
           };
         } catch (geminiErr) {
           recordGeminiFailure(geminiErr);
-          console.warn('Patient assistant falling back to context responder:', geminiErr);
+          console.info(`[agent:${target.agentId}] Using context fallback (${geminiErr instanceof Error ? geminiErr.message.slice(0, 80) : 'unavailable'}).`);
         }
       }
 
@@ -1053,7 +1053,7 @@ Never provide autonomous medical diagnoses or prescribe treatments. Only referen
           };
         } catch (geminiErr) {
           recordGeminiFailure(geminiErr);
-          console.warn('Doctor assistant falling back to context responder:', geminiErr);
+          console.info(`[agent:${target.agentId}] Using context fallback (${geminiErr instanceof Error ? geminiErr.message.slice(0, 80) : 'unavailable'}).`);
         }
       }
 
@@ -1094,15 +1094,29 @@ Never provide autonomous medical diagnoses or prescribe treatments. Only referen
           };
         } catch (geminiErr) {
           recordGeminiFailure(geminiErr);
-          console.warn('Analytics agent using fallback:', geminiErr);
+          console.info(`[agent:${target.agentId}] Using local stats summary (${geminiErr instanceof Error ? geminiErr.message.slice(0, 80) : 'unavailable'}).`);
         }
       }
 
+      const formatVal = (val: unknown): string => {
+        if (val && typeof val === 'object' && !Array.isArray(val)) {
+          return Object.entries(val as Record<string, unknown>)
+            .map(([sk, sv]) => `${sk}: ${String(sv)}`)
+            .join(', ');
+        }
+        return String(val ?? 0);
+      };
       const entries = Object.entries(stats).slice(0, 6);
       const insights =
         entries.length > 0
           ? `Operational Summary\n\n${entries
-              .map(([k, v], i) => `${i + 1}. ${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
+              .map(([k, v], i) => {
+                const label = k
+                  .replace(/([A-Z])/g, ' $1')
+                  .replace(/^./, (c) => c.toUpperCase())
+                  .trim();
+                return `${i + 1}. ${label}: ${formatVal(v)}`;
+              })
               .join('\n')}`
           : 'Operational Summary\n\nNo live metrics were provided for analysis yet.';
       recordAgentOutcome(target.agentId, 'success');
@@ -1142,7 +1156,7 @@ Never provide autonomous medical diagnoses or prescribe treatments. Only referen
           };
         } catch (geminiErr) {
           recordGeminiFailure(geminiErr);
-          console.warn('Patient registration agent using fallback:', geminiErr);
+          console.info(`[agent:${target.agentId}] Using fallback (${geminiErr instanceof Error ? geminiErr.message.slice(0, 80) : 'unavailable'}).`);
         }
       }
 
