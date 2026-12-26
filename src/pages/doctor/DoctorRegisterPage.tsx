@@ -6,6 +6,7 @@ import { LocationSelect } from '../../components/LocationSelect';
 import { useAuth } from '../../contexts/AuthContext';
 import { APP_CONFIG, DEFAULT_TIME_SLOTS, MEDICAL_SPECIALTIES } from '../../config/brand';
 import { listActiveHospitals, registerDoctor } from '../../lib/firestoreDb';
+import { extractFriendlyErrorMessage } from '../../lib/logger';
 import type { HospitalRecord } from '../../types';
 
 export function DoctorRegisterPage() {
@@ -78,7 +79,7 @@ export function DoctorRegisterPage() {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (doctorRecord) return;
+    if (doctorRecord || saving) return;
     setError(null);
     setSuccess(null);
 
@@ -149,7 +150,7 @@ export function DoctorRegisterPage() {
         );
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Registration failed.');
+      setError(extractFriendlyErrorMessage(err, 'Registration failed. Please check your details and try again.'));
     } finally {
       setSaving(false);
     }

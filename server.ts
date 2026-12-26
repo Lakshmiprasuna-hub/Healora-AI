@@ -17,7 +17,13 @@ import {
   listAgentStates,
   setAgentStatus,
 } from './server/agentRegistry';
-import { executeOrchestratedAgent } from './server/agents/index';
+import {
+  executeOrchestratedAgent,
+  getGeminiHealth,
+  runAgentSelfTest,
+  runAllAgentSelfTests,
+} from './server/agents/index';
+import { getRecentServerLogs, logServerEvent } from './server/logger';
 import type { AgentStatus } from './src/types';
 
 const app = express();
@@ -174,10 +180,13 @@ async function verifyFirebaseAuth(req: Request, res: Response): Promise<Verified
 // ---------- API Routes ----------
 
 app.get('/api/health', (_req: Request, res: Response) => {
+  const gemini = getGeminiHealth();
   res.json({
     ok: true,
     integrations: {
       geminiConfigured: isGeminiConfigured(),
+      geminiStatus: gemini.status,
+      geminiCooldownSeconds: gemini.cooldownSeconds,
       emailConfigured: Boolean(process.env.EMAIL_SERVICE_API_KEY?.trim()),
       emailFromConfigured: Boolean(process.env.EMAIL_FROM_ADDRESS?.trim()),
       paymentsConfigured: Boolean(process.env.PAYMENT_GATEWAY_KEY?.trim()),
@@ -242,7 +251,98 @@ app.post('/api/admin/agents/:agentId/state', async (req: Request, res: Response)
     res.status(404).json({ ok: false, error: `Agent '${req.params.agentId}' not found.` });
     return;
   }
+  logServerEvent('agent', updated.agentId, 'ok', `Agent status set to ${parsed.data.status}`, {
+    actor: 'admin',
+  });
   res.json({ ok: true, agent: updated });
+});
+
+const bulkSyncSchema = z.object({
+  states: z.array(
+    z.object({
+      agentId: z.string().min(1).max(80),
+      status: z.enum(['active', 'paused', 'disabled']),
+    }),
+  ).max(30),
+});
+
+app.post('/api/admin/agents/sync', async (req: Request, res: Response) => {
+  const caller = await verifyFirebaseAuth(req, res);
+  if (!caller) return;
+  if (!caller.isAdmin) {
+    res.status(403).json({ ok: false, error: 'Only authorized administrators can sync AI agent states.' });
+    return;
+  }
+  const parsed = bulkSyncSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ ok: false, error: 'Invalid sync payload.' });
+    return;
+  }
+  for (const item of parsed.data.states) {
+    if (getAgentState(item.agentId)) {
+      setAgentStatus(item.agentId, item.status as AgentStatus);
+    }
+  }
+  res.json({ ok: true, agents: listAgentStates() });
+});
+
+app.post('/api/admin/agents/test-all', rateLimit, async (req: Request, res: Response) => {
+  const caller = await verifyFirebaseAuth(req, res);
+  if (!caller) return;
+  if (!caller.isAdmin) {
+    res.status(403).json({ ok: false, error: 'Only authorized administrators can run AI agent diagnostics.' });
+    return;
+  }
+  const results = await runAllAgentSelfTests(caller.uid);
+  logServerEvent('agent', 'command-center', 'ok', 'Ran diagnostics across all agents', {
+    total: results.length,
+    passed: results.filter((r) => r.ok).length,
+    blocked: results.filter((r) => r.status === 'blocked').length,
+    failed: results.filter((r) => r.status === 'failed').length,
+  });
+  res.json({
+    ok: true,
+    gemini: getGeminiHealth(),
+    results,
+    agents: listAgentStates(),
+  });
+});
+
+app.post('/api/admin/agents/:agentId/test', rateLimit, async (req: Request, res: Response) => {
+  const caller = await verifyFirebaseAuth(req, res);
+  if (!caller) return;
+  if (!caller.isAdmin) {
+    res.status(403).json({ ok: false, error: 'Only authorized administrators can test AI agents.' });
+    return;
+  }
+  const agentId = String(req.params.agentId);
+  if (!getAgentState(agentId)) {
+    res.status(404).json({ ok: false, error: `Agent '${agentId}' not found.` });
+    return;
+  }
+  const result = await runAgentSelfTest(agentId, caller.uid);
+  res.json({
+    ok: result.ok,
+    result,
+    gemini: getGeminiHealth(),
+    agent: getAgentState(agentId),
+  });
+});
+
+app.get('/api/admin/diagnostics', async (req: Request, res: Response) => {
+  const caller = await verifyFirebaseAuth(req, res);
+  if (!caller) return;
+  if (!caller.isAdmin) {
+    res.status(403).json({ ok: false, error: 'Only authorized administrators can view diagnostics.' });
+    return;
+  }
+  res.json({
+    ok: true,
+    gemini: getGeminiHealth(),
+    emailConfigured: Boolean(process.env.EMAIL_SERVICE_API_KEY?.trim()),
+    emailFromConfigured: Boolean(process.env.EMAIL_FROM_ADDRESS?.trim()),
+    logs: getRecentServerLogs(40),
+  });
 });
 
 const orchestrateSchema = z.object({
@@ -436,7 +536,7 @@ app.post('/api/notifications/email', rateLimit, async (req: Request, res: Respon
             const reason = extractProviderError(firstErr);
             const sandboxMsg = formatResendSandboxNotice(reason);
             if (sandboxMsg) {
-              console.warn(`Resend test-mode recipient limit for ${recipient}.`);
+              logServerEvent('email', 'resend', 'warn', 'Resend test-mode recipient limit reached');
               res.json({
                 ok: true,
                 sent: false,
@@ -445,7 +545,10 @@ app.post('/api/notifications/email', rateLimit, async (req: Request, res: Respon
               });
               return;
             }
-            console.error(`Email provider (resend) error 403:`, reason);
+            logServerEvent('email', 'resend', 'error', 'Email provider rejected request', {
+              status: 403,
+              reason: reason.slice(0, 120),
+            });
             res.json({
               ok: true,
               sent: false,
@@ -465,7 +568,7 @@ app.post('/api/notifications/email', rateLimit, async (req: Request, res: Respon
         provider === 'resend' && providerResp.status === 403 ? formatResendSandboxNotice(reason) : null;
 
       if (sandboxMsg) {
-        console.warn(`Resend test-mode recipient limit for ${recipient}.`);
+        logServerEvent('email', 'resend', 'warn', 'Resend test-mode recipient limit reached');
         res.json({
           ok: true,
           sent: false,
@@ -475,7 +578,10 @@ app.post('/api/notifications/email', rateLimit, async (req: Request, res: Respon
         return;
       }
 
-      console.error(`Email provider (${provider}) error ${providerResp.status}:`, reason);
+      logServerEvent('email', provider, 'error', 'Email provider rejected request', {
+        status: providerResp.status,
+        reason: reason.slice(0, 120),
+      });
       res.json({
         ok: true,
         sent: false,
@@ -485,6 +591,7 @@ app.post('/api/notifications/email', rateLimit, async (req: Request, res: Respon
       return;
     }
 
+    logServerEvent('email', provider, 'ok', 'Notification email delivered', { usedTestSender });
     res.json({
       ok: true,
       sent: true,
@@ -494,7 +601,9 @@ app.post('/api/notifications/email', rateLimit, async (req: Request, res: Respon
         : `Confirmation email sent to ${recipient}.`,
     });
   } catch (err) {
-    console.error('Email delivery error:', err);
+    logServerEvent('email', provider, 'error', 'Email delivery failed', {
+      reason: err instanceof Error ? err.message.slice(0, 120) : 'network error',
+    });
     res.json({
       ok: true,
       sent: false,
@@ -502,6 +611,28 @@ app.post('/api/notifications/email', rateLimit, async (req: Request, res: Respon
       message: err instanceof Error ? err.message : 'Failed to reach email provider.',
     });
   }
+});
+
+// JSON 404 handler for unknown API endpoints
+app.all('/api/*', (req: Request, res: Response) => {
+  res.status(404).json({
+    ok: false,
+    error: `API endpoint not found: ${req.method} ${req.path}`,
+  });
+});
+
+// Safe global Express error middleware (never leaks stack traces or secrets)
+app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+  const status = (err as { status?: number })?.status || 500;
+  const msg = err instanceof Error ? err.message : 'Unexpected server error.';
+  logServerEvent('server', 'express', 'error', `Unhandled error on ${req.method} ${req.path}`, {
+    status,
+    reason: msg.slice(0, 180),
+  });
+  res.status(status >= 400 && status < 600 ? status : 500).json({
+    ok: false,
+    error: status === 400 ? 'Invalid request payload.' : 'An internal server error occurred. Please try again.',
+  });
 });
 
 // ---------- Vite Dev / Static Production ----------
@@ -522,11 +653,17 @@ async function startServer(): Promise<void> {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Healora AI server listening on http://localhost:${PORT}`);
+    logServerEvent('server', 'bootstrap', 'ok', `Healora AI server listening on port ${PORT}`, {
+      mode: isProd ? 'production' : 'development',
+      geminiConfigured: isGeminiConfigured(),
+      emailConfigured: Boolean(process.env.EMAIL_SERVICE_API_KEY?.trim()),
+    });
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start server:', err);
+  logServerEvent('server', 'bootstrap', 'error', 'Failed to start server', {
+    reason: err instanceof Error ? err.message : 'unknown',
+  });
   process.exit(1);
 });

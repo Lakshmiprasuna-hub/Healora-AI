@@ -13,6 +13,23 @@ import {
 import { callAgentOrchestrator, type EmailSendResult } from '../../lib/api';
 import type { AppointmentRecord, HospitalRecord } from '../../types';
 
+function formatFriendlyError(err: unknown, fallback: string): string {
+  if (!(err instanceof Error) || !err.message) return fallback;
+  let message = err.message;
+  try {
+    const parsed = JSON.parse(err.message) as { error?: string };
+    if (typeof parsed.error === 'string' && parsed.error.trim()) {
+      message = parsed.error.trim();
+    }
+  } catch {
+    // Plain error message
+  }
+  if (/permission|insufficient/i.test(message)) {
+    return 'Unable to save these details right now. Please sign in again and retry.';
+  }
+  return message;
+}
+
 export function InsuranceEligibilityPage() {
   const { appointmentId = '' } = useParams();
   const { firebaseUser } = useAuth();
@@ -52,7 +69,7 @@ export function InsuranceEligibilityPage() {
           }
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Unable to load appointment insurance rules.');
+        setError(formatFriendlyError(err, 'Unable to load appointment insurance rules.'));
       } finally {
         setLoading(false);
       }
@@ -133,7 +150,7 @@ export function InsuranceEligibilityPage() {
       });
       navigate('/patient/billing');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to continue to billing.');
+      setError(formatFriendlyError(err, 'Unable to continue to billing.'));
     } finally {
       setSubmitting(false);
     }
@@ -193,7 +210,7 @@ export function InsuranceEligibilityPage() {
 
       navigate('/patient/billing');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not submit insurance information.');
+      setError(formatFriendlyError(err, 'Could not submit insurance information.'));
     } finally {
       setSubmitting(false);
     }
@@ -220,16 +237,13 @@ export function InsuranceEligibilityPage() {
         </div>
 
         {emailNotice && (
-          <div
-            className={`p-4 rounded-xl border text-sm flex items-start gap-2.5 ${
-              emailNotice.sent
-                ? 'border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200'
-                : 'border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200'
-            }`}
-          >
+          <div className="p-4 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/30 text-sm text-emerald-900 dark:text-emerald-200 flex items-start gap-2.5">
             <MailCheck className="w-4 h-4 shrink-0 mt-0.5" />
             <span>
-              <strong className="font-semibold">Appointment booked.</strong> {emailNotice.message}
+              <strong className="font-semibold">Appointment booked and saved in your portal.</strong>{' '}
+              {emailNotice.sent
+                ? 'A confirmation email has been sent to your address.'
+                : 'Your appointment details are saved under My Appointments.'}
             </span>
           </div>
         )}

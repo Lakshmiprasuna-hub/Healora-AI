@@ -19,6 +19,25 @@ function getTodayIso(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+function formatBookingError(err: unknown): string {
+  const fallback = 'Unable to complete your appointment booking. Please try again.';
+  if (!(err instanceof Error) || !err.message) return fallback;
+  let message = err.message;
+  try {
+    const parsed = JSON.parse(err.message) as { error?: string };
+    if (typeof parsed.error === 'string' && parsed.error.trim()) {
+      message = parsed.error.trim();
+    }
+  } catch {
+    // Plain error message
+  }
+  if (/just been booked/i.test(message)) return message;
+  if (/permission|insufficient/i.test(message)) {
+    return 'Unable to reserve this time slot right now. Please refresh the page or pick another available slot.';
+  }
+  return message;
+}
+
 export function BookAppointmentPage() {
   const { hospitalId = '', doctorId = '' } = useParams();
   const { firebaseUser, patientProfile } = useAuth();
@@ -48,7 +67,7 @@ export function BookAppointmentPage() {
         setHospital(hosp);
         setDoctor(docs.find((d) => d.doctorId === doctorId || d.id === doctorId) || null);
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Unable to load booking information.');
+        setError(formatBookingError(err));
       } finally {
         setLoading(false);
       }
@@ -149,19 +168,24 @@ export function BookAppointmentPage() {
             ]
               .filter(Boolean)
               .join('\n'),
-          })
+          }).catch(() => ({
+            ok: false,
+            sent: false,
+            emailStatus: 'failed' as const,
+            message: '',
+          }))
         : {
             ok: false,
             sent: false,
             emailStatus: 'not_configured' as const,
-            message: 'No patient email address found on your account.',
+            message: '',
           };
 
       await createNotification({
         recipientId: firebaseUser.uid,
         recipientRole: 'patient',
         title: 'Appointment Requested',
-        message: `Your appointment (${appointment.appointmentCode}) with ${doctor.fullName} on ${date} at ${selectedSlot} is confirmed as pending hospital review.`,
+        message: `Your appointment (${appointment.appointmentCode}) with ${doctor.fullName} on ${date} at ${selectedSlot} is confirmed as pending hospital review.`.slice(0, 800),
         type: 'appointment_booked',
         emailStatus: emailRes.emailStatus,
       }).catch((notifErr) => console.warn('Notification create warning:', notifErr));
@@ -170,7 +194,7 @@ export function BookAppointmentPage() {
         state: { emailNotice: emailRes },
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Appointment booking failed.');
+      setError(formatBookingError(err));
       // Refresh occupied slots after conflict
       if (doctor) {
         const occupied = await listBookedSlots(doctor.doctorId, date).catch(() => []);

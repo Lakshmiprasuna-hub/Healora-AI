@@ -7,6 +7,7 @@ import { ProtectedRoute } from './components/ProtectedRoute';
 import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
 
+import { PatientLoginPage } from './pages/patient/PatientLoginPage';
 import { PatientRegisterPage } from './pages/patient/PatientRegisterPage';
 import { FindHospitalPage } from './pages/patient/FindHospitalPage';
 import { HospitalDetailsPage } from './pages/patient/HospitalDetailsPage';
@@ -43,6 +44,7 @@ export default function App() {
 
               {/* Patient Portal */}
               <Route path="/patient" element={<Navigate to="/patient/find-hospital" replace />} />
+              <Route path="/patient/login" element={<PatientLoginPage />} />
               <Route
                 path="/patient/register"
                 element={<ProtectedRoute allowedRole="patient"><PatientRegisterPage /></ProtectedRoute>}

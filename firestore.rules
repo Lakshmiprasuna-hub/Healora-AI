@@ -802,11 +802,20 @@ service cloud.firestore {
         );
       allow update: if isValidId(slotKey) && isSignedIn() && isValidAppointmentSlot(incoming())
         && incoming().doctorId == existing().doctorId
-        && incoming().createdAt == existing().createdAt
         && (
-          isAdmin() ||
-          (isVerifiedUser() && existing().patientId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status'])) ||
-          (isVerifiedDoctor() && existing().doctorId == myDoctorId() && incoming().diff(existing()).affectedKeys().hasOnly(['status']))
+          (incoming().createdAt == existing().createdAt && (
+            isAdmin() ||
+            (isVerifiedUser() && existing().patientId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status'])) ||
+            (isVerifiedDoctor() && existing().doctorId == myDoctorId() && incoming().diff(existing()).affectedKeys().hasOnly(['status']))
+          )) ||
+          (isVerifiedUser()
+            && existing().status == 'released'
+            && incoming().status == 'booked'
+            && incoming().patientId == request.auth.uid
+            && incoming().hospitalId == existing().hospitalId
+            && incoming().date == existing().date
+            && incoming().slotTime == existing().slotTime
+            && incoming().createdAt == request.time)
         );
       allow delete: if isValidId(slotKey) && isAdmin();
     }

@@ -1,9 +1,12 @@
 import { DEFAULT_GEMINI_MODEL, getGeminiClient, isGeminiConfigured } from '../gemini';
 import {
   getAgentState,
+  listAgentStates,
   recordAgentOutcome,
   recordAgentStart,
+  type AgentExecutionMode,
 } from '../agentRegistry';
+import { logServerEvent } from '../logger';
 import { SYMPTOMS_CATALOG } from '../../src/data/symptomsCatalog';
 
 export interface OrchestratorRequest {
@@ -21,6 +24,7 @@ export interface OrchestratorResponse<T = unknown> {
   status: 'success' | 'failed' | 'blocked';
   latencyMs: number;
   summary: string;
+  executionMode?: AgentExecutionMode;
   data?: T;
   error?: string;
 }
@@ -35,19 +39,55 @@ const GEMINI_TIMEOUT_MS = 12000;
 const RATE_LIMIT_COOLDOWN_MS = 5 * 60 * 1000;
 const TRANSIENT_ERROR_COOLDOWN_MS = 60 * 1000;
 let geminiCooldownUntil = 0;
+let lastGeminiError: string | null = null;
+let lastGeminiStatus: 'ready' | 'error' = 'ready';
+
+export function getGeminiHealth(): {
+  configured: boolean;
+  status: 'ready' | 'cooldown' | 'unconfigured' | 'error';
+  cooldownSeconds: number;
+  lastError: string | null;
+} {
+  if (!isGeminiConfigured()) {
+    return { configured: false, status: 'unconfigured', cooldownSeconds: 0, lastError: null };
+  }
+  const remaining = Math.max(0, Math.ceil((geminiCooldownUntil - Date.now()) / 1000));
+  if (remaining > 0) {
+    return { configured: true, status: 'cooldown', cooldownSeconds: remaining, lastError: lastGeminiError };
+  }
+  return {
+    configured: true,
+    status: lastGeminiStatus,
+    cooldownSeconds: 0,
+    lastError: lastGeminiStatus === 'error' ? lastGeminiError : null,
+  };
+}
 
 function canAttemptGemini(): boolean {
   return isGeminiConfigured() && Date.now() >= geminiCooldownUntil;
 }
 
-function recordGeminiFailure(err: unknown): void {
+function recordGeminiFailure(err: unknown, agentId: string): void {
   const msg = err instanceof Error ? err.message : String(err);
   const status = (err as { status?: number; statusCode?: number })?.status ||
     (err as { status?: number; statusCode?: number })?.statusCode;
-  if (status === 429 || /429|rate limit|quota|too_many_requests/i.test(msg)) {
+  if (status === 401 || status === 403 || /api key not valid|invalid api key|unauthorized/i.test(msg)) {
+    lastGeminiStatus = 'error';
+    lastGeminiError = 'Gemini API authentication failed. Verify GEMINI_API_KEY in Secrets.';
     geminiCooldownUntil = Date.now() + RATE_LIMIT_COOLDOWN_MS;
+    logServerEvent('agent', agentId, 'error', lastGeminiError, { httpStatus: status || 401 });
+  } else if (status === 429 || /429|rate limit|quota|too_many_requests/i.test(msg)) {
+    lastGeminiStatus = 'ready';
+    lastGeminiError = 'Temporary rate limit; using built-in fallback while cooling down.';
+    geminiCooldownUntil = Date.now() + RATE_LIMIT_COOLDOWN_MS;
+    logServerEvent('agent', agentId, 'warn', 'Gemini rate limit reached; cooling down', { cooldownSec: 300 });
   } else {
+    lastGeminiStatus = 'ready';
+    lastGeminiError = msg.slice(0, 140);
     geminiCooldownUntil = Date.now() + TRANSIENT_ERROR_COOLDOWN_MS;
+    logServerEvent('agent', agentId, 'warn', 'Gemini request unavailable; using fallback', {
+      reason: msg.slice(0, 120),
+    });
   }
 }
 
@@ -358,6 +398,8 @@ async function runGeminiJson<T>(
   }
   const cleaned = text.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
   geminiCooldownUntil = 0;
+  lastGeminiStatus = 'ready';
+  lastGeminiError = null;
   return JSON.parse(cleaned) as T;
 }
 
@@ -380,6 +422,8 @@ async function runGeminiText(
     throw new Error('Model returned an empty text response.');
   }
   geminiCooldownUntil = 0;
+  lastGeminiStatus = 'ready';
+  lastGeminiError = null;
   return text;
 }
 
@@ -477,13 +521,14 @@ async function executeAgentInternal(
         })
         .sort((a, b) => b.score - a.score);
 
-      recordAgentOutcome(target.agentId, 'success');
+      recordAgentOutcome(target.agentId, 'success', undefined, 'deterministic');
       return {
         ok: true,
         agentId: target.agentId,
         agentName: target.name,
         action: req.action,
         status: 'success',
+        executionMode: 'deterministic',
         latencyMs: Date.now() - start,
         summary: `Ranked ${ranked.length} hospitals using location and specialty criteria.`,
         data: { ranked },
@@ -499,13 +544,14 @@ async function executeAgentInternal(
           ? 'Email provider configured with custom sender address.'
           : 'Email API key configured; set EMAIL_FROM_ADDRESS (or verify domain on Resend) to deliver emails to all recipients.'
         : 'In-app notification prepared. EMAIL_SERVICE_API_KEY is not configured, so only in-app notifications are saved.';
-      recordAgentOutcome(target.agentId, 'success');
+      recordAgentOutcome(target.agentId, 'success', undefined, 'deterministic');
       return {
         ok: true,
         agentId: target.agentId,
         agentName: target.name,
         action: req.action,
         status: 'success',
+        executionMode: 'deterministic',
         latencyMs: Date.now() - start,
         summary: sanitizePlainText(statusText),
         data: {
@@ -546,13 +592,19 @@ async function executeAgentInternal(
             ? String((delegated.data as Record<string, unknown>).reply || '')
             : delegated.summary) || 'Request routed successfully.';
 
-        recordAgentOutcome(target.agentId, delegated.ok ? 'success' : 'failed', delegated.error);
+        recordAgentOutcome(
+          target.agentId,
+          delegated.ok ? 'success' : 'failed',
+          delegated.error,
+          delegated.executionMode || 'deterministic',
+        );
         return {
           ok: delegated.ok,
           agentId: target.agentId,
           agentName: target.name,
           action: req.action,
           status: delegated.status,
+          executionMode: delegated.executionMode || 'deterministic',
           latencyMs: Date.now() - start,
           summary: sanitizePlainText(`Routed to ${delegated.agentName}: ${delegated.summary}`),
           data: {
@@ -566,13 +618,14 @@ async function executeAgentInternal(
       }
 
       const fallbackSummary = `Central Orchestrator classified this request for ${targetAgentId}.`;
-      recordAgentOutcome(target.agentId, 'success');
+      recordAgentOutcome(target.agentId, 'success', undefined, 'deterministic');
       return {
         ok: true,
         agentId: target.agentId,
         agentName: target.name,
         action: req.action,
         status: 'success',
+        executionMode: 'deterministic',
         latencyMs: Date.now() - start,
         summary: fallbackSummary,
         data: { routedTo: targetAgentId, reply: fallbackSummary },
@@ -629,13 +682,14 @@ Set urgencyLevel to "potential_emergency" if symptoms suggest life-threatening r
 
           const cleanSpecs = (result.recommendedSpecialties || []).map(sanitizePlainText).filter(Boolean);
           const emergencyMsg = sanitizePlainText(result.emergencyWarning || '');
-          recordAgentOutcome(target.agentId, 'success');
+          recordAgentOutcome(target.agentId, 'success', undefined, 'ai');
           return {
             ok: true,
             agentId: target.agentId,
             agentName: target.name,
             action: req.action,
             status: 'success',
+            executionMode: 'ai',
             latencyMs: Date.now() - start,
             summary: `Suggested ${cleanSpecs.join(', ') || 'General Medicine'} (${result.urgencyLevel}).`,
             data: {
@@ -648,8 +702,7 @@ Set urgencyLevel to "potential_emergency" if symptoms suggest life-threatening r
             },
           };
         } catch (geminiErr) {
-          recordGeminiFailure(geminiErr);
-          console.info(`[agent:${target.agentId}] Using catalog fallback (${geminiErr instanceof Error ? geminiErr.message.slice(0, 80) : 'unavailable'}).`);
+          recordGeminiFailure(geminiErr, target.agentId);
         }
       }
 
@@ -658,13 +711,14 @@ Set urgencyLevel to "potential_emergency" if symptoms suggest life-threatening r
       const reasoning = `Based on the Healora A-Z symptom database${
         matched.matchedSymptoms.length > 0 ? ` (${matched.matchedSymptoms.join(', ')})` : ''
       }, the most relevant departments for preliminary consultation are ${matched.specialties.join(', ')}.`;
-      recordAgentOutcome(target.agentId, 'success');
+      recordAgentOutcome(target.agentId, 'success', undefined, 'fallback');
       return {
         ok: true,
         agentId: target.agentId,
         agentName: target.name,
         action: req.action,
         status: 'success',
+        executionMode: 'fallback',
         latencyMs: Date.now() - start,
         summary: `Suggested ${matched.specialties.join(', ')} (${urgencyLevel}).`,
         data: {
@@ -716,13 +770,14 @@ Use urgencyFlag values: "routine", "prompt_review", or "potential_emergency".`,
             },
           );
 
-          recordAgentOutcome(target.agentId, 'success');
+          recordAgentOutcome(target.agentId, 'success', undefined, 'ai');
           return {
             ok: true,
             agentId: target.agentId,
             agentName: target.name,
             action: req.action,
             status: 'success',
+            executionMode: 'ai',
             latencyMs: Date.now() - start,
             summary: `Prepared appointment summary (${result.urgencyFlag}).`,
             data: {
@@ -732,20 +787,20 @@ Use urgencyFlag values: "routine", "prompt_review", or "potential_emergency".`,
             },
           };
         } catch (geminiErr) {
-          recordGeminiFailure(geminiErr);
-          console.info(`[agent:${target.agentId}] Using fallback (${geminiErr instanceof Error ? geminiErr.message.slice(0, 80) : 'unavailable'}).`);
+          recordGeminiFailure(geminiErr, target.agentId);
         }
       }
 
       const isEmergencyCue = EMERGENCY_PATTERN.test(symptoms);
       const urgencyFlag = isEmergencyCue ? 'potential_emergency' : 'routine';
-      recordAgentOutcome(target.agentId, 'success');
+      recordAgentOutcome(target.agentId, 'success', undefined, 'fallback');
       return {
         ok: true,
         agentId: target.agentId,
         agentName: target.name,
         action: req.action,
         status: 'success',
+        executionMode: 'fallback',
         latencyMs: Date.now() - start,
         summary: `Prepared appointment summary (${urgencyFlag}).`,
         data: {
@@ -818,20 +873,20 @@ Do NOT claim insurance coverage is approved or guaranteed. Leave fields empty st
             missingFields: (result.missingFields || []).map(sanitizePlainText).filter(Boolean),
             extractedSummary: sanitizePlainText(result.extractedSummary),
           };
-          recordAgentOutcome(target.agentId, 'success');
+          recordAgentOutcome(target.agentId, 'success', undefined, 'ai');
           return {
             ok: true,
             agentId: target.agentId,
             agentName: target.name,
             action: req.action,
             status: 'success',
+            executionMode: 'ai',
             latencyMs: Date.now() - start,
             summary: `Extracted fields; ${cleanData.missingFields.length} missing field(s) noted.`,
             data: cleanData,
           };
         } catch (geminiErr) {
-          recordGeminiFailure(geminiErr);
-          console.info(`[agent:${target.agentId}] Using text fallback (${geminiErr instanceof Error ? geminiErr.message.slice(0, 80) : 'unavailable'}).`);
+          recordGeminiFailure(geminiErr, target.agentId);
         }
       }
 
@@ -847,13 +902,14 @@ Do NOT claim insurance coverage is approved or guaranteed. Leave fields empty st
         policyDetails: sanitizePlainText(documentText).slice(0, 400),
       };
       const missingFields = requiredFields.filter((f) => !extracted[f as keyof typeof extracted]);
-      recordAgentOutcome(target.agentId, 'success');
+      recordAgentOutcome(target.agentId, 'success', undefined, 'fallback');
       return {
         ok: true,
         agentId: target.agentId,
         agentName: target.name,
         action: req.action,
         status: 'success',
+        executionMode: 'fallback',
         latencyMs: Date.now() - start,
         summary: `Processed document text; ${missingFields.length} missing field(s) require manual entry.`,
         data: {
@@ -878,20 +934,20 @@ Do NOT claim insurance coverage is approved or guaranteed. Leave fields empty st
             'You are the Hospital Insurance Administrative Assistant. Review the submitted policy fields against the hospital rules and explain what hospital staff will check next. Never guarantee claim approval or coverage confirmation.',
             `Hospital Insurance Rules: ${JSON.stringify(hospitalRules)}\nSubmitted Details: ${JSON.stringify(submission)}\nProvide a brief checklist (max 150 words) of completeness and next steps.`,
           );
-          recordAgentOutcome(target.agentId, 'success');
+          recordAgentOutcome(target.agentId, 'success', undefined, 'ai');
           return {
             ok: true,
             agentId: target.agentId,
             agentName: target.name,
             action: req.action,
             status: 'success',
+            executionMode: 'ai',
             latencyMs: Date.now() - start,
             summary: 'Generated insurance review readiness checklist.',
             data: { checklist: answer },
           };
         } catch (geminiErr) {
-          recordGeminiFailure(geminiErr);
-          console.info(`[agent:${target.agentId}] Using fallback (${geminiErr instanceof Error ? geminiErr.message.slice(0, 80) : 'unavailable'}).`);
+          recordGeminiFailure(geminiErr, target.agentId);
         }
       }
 
@@ -906,13 +962,14 @@ Do NOT claim insurance coverage is approved or guaranteed. Leave fields empty st
         '2. Hospital staff will verify whether the submitted provider is accepted under hospital rules.',
         '3. Final coverage confirmation is made only by the hospital desk and insurer, not by automated review.',
       ].join('\n');
-      recordAgentOutcome(target.agentId, 'success');
+      recordAgentOutcome(target.agentId, 'success', undefined, 'fallback');
       return {
         ok: true,
         agentId: target.agentId,
         agentName: target.name,
         action: req.action,
         status: 'success',
+        executionMode: 'fallback',
         latencyMs: Date.now() - start,
         summary: 'Generated insurance review readiness checklist.',
         data: { checklist },
@@ -930,20 +987,20 @@ Do NOT claim insurance coverage is approved or guaranteed. Leave fields empty st
             'You are the Billing Administrative Assistant for Healora AI. Always use the exact formula: Patient Due = Total Bill - Confirmed Insurance Coverage - Payments Already Received. Never assume pending insurance is approved. Keep answers clear, concise, and factual.',
             `Invoice Record: ${JSON.stringify(invoice)}\nPatient Question: "${question}"`,
           );
-          recordAgentOutcome(target.agentId, 'success');
+          recordAgentOutcome(target.agentId, 'success', undefined, 'ai');
           return {
             ok: true,
             agentId: target.agentId,
             agentName: target.name,
             action: req.action,
             status: 'success',
+            executionMode: 'ai',
             latencyMs: Date.now() - start,
             summary: 'Answered billing question from verified invoice data.',
             data: { reply: answer },
           };
         } catch (geminiErr) {
-          recordGeminiFailure(geminiErr);
-          console.info(`[agent:${target.agentId}] Using fallback (${geminiErr instanceof Error ? geminiErr.message.slice(0, 80) : 'unavailable'}).`);
+          recordGeminiFailure(geminiErr, target.agentId);
         }
       }
 
@@ -962,13 +1019,14 @@ Do NOT claim insurance coverage is approved or guaranteed. Leave fields empty st
         'Formula: Patient Due = Total Bill - Confirmed Insurance Coverage - Payments Already Received.',
         `Current Status: ${String(invoice.status || 'pending')}. Pending insurance is never deducted until confirmed.`,
       ].join('\n');
-      recordAgentOutcome(target.agentId, 'success');
+      recordAgentOutcome(target.agentId, 'success', undefined, 'fallback');
       return {
         ok: true,
         agentId: target.agentId,
         agentName: target.name,
         action: req.action,
         status: 'success',
+        executionMode: 'fallback',
         latencyMs: Date.now() - start,
         summary: 'Answered billing question from verified invoice data.',
         data: { reply },
@@ -996,31 +1054,32 @@ Availability: Days and Timings
 CRITICAL SAFETY: Never diagnose diseases, never prescribe medications, and never replace professional medical advice. If the user describes severe or emergency symptoms, advise immediate emergency medical care (108 or 112 in India).`,
             `Authorized Context:\n${JSON.stringify(context)}\n\nPatient Message: "${message}"`,
           );
-          recordAgentOutcome(target.agentId, 'success');
+          recordAgentOutcome(target.agentId, 'success', undefined, 'ai');
           return {
             ok: true,
             agentId: target.agentId,
             agentName: target.name,
             action: req.action,
             status: 'success',
+            executionMode: 'ai',
             latencyMs: Date.now() - start,
             summary: `Responded to patient query in ${language}.`,
             data: { reply: answer },
           };
         } catch (geminiErr) {
-          recordGeminiFailure(geminiErr);
-          console.info(`[agent:${target.agentId}] Using context fallback (${geminiErr instanceof Error ? geminiErr.message.slice(0, 80) : 'unavailable'}).`);
+          recordGeminiFailure(geminiErr, target.agentId);
         }
       }
 
       const fallbackReply = buildPatientFallbackReply(message, context);
-      recordAgentOutcome(target.agentId, 'success');
+      recordAgentOutcome(target.agentId, 'success', undefined, 'fallback');
       return {
         ok: true,
         agentId: target.agentId,
         agentName: target.name,
         action: req.action,
         status: 'success',
+        executionMode: 'fallback',
         latencyMs: Date.now() - start,
         summary: `Responded to patient query in ${language}.`,
         data: { reply: sanitizePlainText(fallbackReply) },
@@ -1040,31 +1099,32 @@ Help the doctor with administrative tasks ONLY: summarizing authorized appointme
 Never provide autonomous medical diagnoses or prescribe treatments. Only reference the authorized context provided.`,
             `Doctor's Authorized Context:\n${JSON.stringify(context)}\n\nDoctor Request: "${message}"`,
           );
-          recordAgentOutcome(target.agentId, 'success');
+          recordAgentOutcome(target.agentId, 'success', undefined, 'ai');
           return {
             ok: true,
             agentId: target.agentId,
             agentName: target.name,
             action: req.action,
             status: 'success',
+            executionMode: 'ai',
             latencyMs: Date.now() - start,
             summary: 'Completed doctor administrative assistant request.',
             data: { reply: answer },
           };
         } catch (geminiErr) {
-          recordGeminiFailure(geminiErr);
-          console.info(`[agent:${target.agentId}] Using context fallback (${geminiErr instanceof Error ? geminiErr.message.slice(0, 80) : 'unavailable'}).`);
+          recordGeminiFailure(geminiErr, target.agentId);
         }
       }
 
       const fallbackReply = buildDoctorFallbackReply(message, context);
-      recordAgentOutcome(target.agentId, 'success');
+      recordAgentOutcome(target.agentId, 'success', undefined, 'fallback');
       return {
         ok: true,
         agentId: target.agentId,
         agentName: target.name,
         action: req.action,
         status: 'success',
+        executionMode: 'fallback',
         latencyMs: Date.now() - start,
         summary: 'Completed doctor administrative assistant request.',
         data: { reply: sanitizePlainText(fallbackReply) },
@@ -1081,20 +1141,20 @@ Never provide autonomous medical diagnoses or prescribe treatments. Only referen
             'You are the Healthcare Operations Analytics Agent. Summarize the provided real database statistics in 3 concise numbered points highlighting operational trends, bottlenecks, or billing follow-ups. Never invent numbers outside the provided JSON.',
             `Actual Aggregated Stats:\n${JSON.stringify(stats)}`,
           );
-          recordAgentOutcome(target.agentId, 'success');
+          recordAgentOutcome(target.agentId, 'success', undefined, 'ai');
           return {
             ok: true,
             agentId: target.agentId,
             agentName: target.name,
             action: req.action,
             status: 'success',
+            executionMode: 'ai',
             latencyMs: Date.now() - start,
             summary: 'Generated operational summary from live database metrics.',
             data: { insights: answer },
           };
         } catch (geminiErr) {
-          recordGeminiFailure(geminiErr);
-          console.info(`[agent:${target.agentId}] Using local stats summary (${geminiErr instanceof Error ? geminiErr.message.slice(0, 80) : 'unavailable'}).`);
+          recordGeminiFailure(geminiErr, target.agentId);
         }
       }
 
@@ -1119,13 +1179,14 @@ Never provide autonomous medical diagnoses or prescribe treatments. Only referen
               })
               .join('\n')}`
           : 'Operational Summary\n\nNo live metrics were provided for analysis yet.';
-      recordAgentOutcome(target.agentId, 'success');
+      recordAgentOutcome(target.agentId, 'success', undefined, 'fallback');
       return {
         ok: true,
         agentId: target.agentId,
         agentName: target.name,
         action: req.action,
         status: 'success',
+        executionMode: 'fallback',
         latencyMs: Date.now() - start,
         summary: 'Generated operational summary from live database metrics.',
         data: { insights: sanitizePlainText(insights) },
@@ -1143,31 +1204,32 @@ Never provide autonomous medical diagnoses or prescribe treatments. Only referen
             'You are the Patient Registration Onboarding Agent. Produce a warm, brief 2-sentence onboarding confirmation welcoming the patient and listing their next step (finding a hospital and specialist). Do not make medical diagnoses.',
             `New patient registration profile summary: ${JSON.stringify(patient)}`,
           );
-          recordAgentOutcome(target.agentId, 'success');
+          recordAgentOutcome(target.agentId, 'success', undefined, 'ai');
           return {
             ok: true,
             agentId: target.agentId,
             agentName: target.name,
             action: req.action,
             status: 'success',
+            executionMode: 'ai',
             latencyMs: Date.now() - start,
             summary: 'Completed patient onboarding summary.',
             data: { welcomeMessage: answer },
           };
         } catch (geminiErr) {
-          recordGeminiFailure(geminiErr);
-          console.info(`[agent:${target.agentId}] Using fallback (${geminiErr instanceof Error ? geminiErr.message.slice(0, 80) : 'unavailable'}).`);
+          recordGeminiFailure(geminiErr, target.agentId);
         }
       }
 
-      const welcomeMessage = `Welcome to Healora AI, ${patientName}. Your patient account is ready. Next, visit Find a Hospital to select your state, district, or symptoms and book an appointment with a matching doctor.`;
-      recordAgentOutcome(target.agentId, 'success');
+      const welcomeMessage = `Welcome to Healora AI, ${patientName}. Your patient account is ready. Next, visit Find a Hospital to select your state or district and book an appointment with a matching doctor.`;
+      recordAgentOutcome(target.agentId, 'success', undefined, 'fallback');
       return {
         ok: true,
         agentId: target.agentId,
         agentName: target.name,
         action: req.action,
         status: 'success',
+        executionMode: 'fallback',
         latencyMs: Date.now() - start,
         summary: 'Completed patient onboarding summary.',
         data: { welcomeMessage },
@@ -1188,6 +1250,9 @@ Never provide autonomous medical diagnoses or prescribe treatments. Only referen
   } catch (err) {
     const errMsg = sanitizePlainText(err instanceof Error ? err.message : String(err));
     recordAgentOutcome(target.agentId, 'failed', errMsg);
+    logServerEvent('agent', target.agentId, 'error', 'Agent execution failed', {
+      reason: errMsg.slice(0, 180),
+    });
     return {
       ok: false,
       agentId: target.agentId,
@@ -1205,4 +1270,96 @@ export async function executeOrchestratedAgent(
   req: OrchestratorRequest,
 ): Promise<OrchestratorResponse> {
   return executeAgentInternal(req, 0);
+}
+
+const SELF_TEST_PAYLOADS: Record<string, { action: string; payload: Record<string, unknown> }> = {
+  'central-orchestrator': {
+    action: 'health_check_route',
+    payload: { message: 'Find hospitals in Hyderabad', context: { hospitals: [], doctors: [] } },
+  },
+  'patient-registration-agent': {
+    action: 'health_check_onboard',
+    payload: { patient: { fullName: 'Health Check User', state: 'Telangana', district: 'Hyderabad' } },
+  },
+  'hospital-discovery-agent': {
+    action: 'health_check_rank',
+    payload: {
+      state: 'Telangana',
+      district: 'Hyderabad',
+      specialties: ['Cardiology'],
+      hospitals: [
+        { id: 'TEST-1', state: 'Telangana', district: 'Hyderabad', specialties: ['Cardiology'] },
+        { id: 'TEST-2', state: 'Karnataka', district: 'Bengaluru', specialties: ['Dermatology'] },
+      ],
+    },
+  },
+  'symptom-navigation-agent': {
+    action: 'health_check_navigate',
+    payload: { symptoms: 'mild headache and fatigue' },
+  },
+  'appointment-management-agent': {
+    action: 'health_check_summary',
+    payload: { patientName: 'Test Patient', doctorSpecialization: 'General Medicine', symptoms: 'Routine checkup' },
+  },
+  'insurance-processing-agent': {
+    action: 'health_check_checklist',
+    payload: {
+      submission: { provider: 'Demo Health', policyNumber: 'POL-1001', policyholderName: 'Test User', memberId: 'MEM-1' },
+      hospitalRules: { acceptedInsurance: ['Demo Health'] },
+    },
+  },
+  'billing-agent': {
+    action: 'health_check_invoice',
+    payload: {
+      invoice: { invoiceCode: 'INV-TEST', totalAmount: 1000, confirmedInsuranceAmount: 200, paidAmount: 300, status: 'Partially Paid' },
+      question: 'What is the remaining due amount?',
+    },
+  },
+  'patient-assistant-agent': {
+    action: 'health_check_assistant',
+    payload: { message: 'How many appointments are currently loaded?', language: 'English', context: { appointments: [], invoices: [], hospitals: [], doctors: [] } },
+  },
+  'doctor-assistant-agent': {
+    action: 'health_check_assistant',
+    payload: { message: 'Summarize pending appointments.', context: { appointments: [] } },
+  },
+  'document-intelligence-agent': {
+    action: 'health_check_extract',
+    payload: { documentText: 'Provider: Demo Health, Policy Number: POL-12345, Holder: Test User, Member ID: MEM-999' },
+  },
+  'analytics-agent': {
+    action: 'health_check_analytics',
+    payload: { stats: { totalAppointments: 10, completed: 7, pending: 3 } },
+  },
+  'notification-agent': {
+    action: 'health_check_email_status',
+    payload: {},
+  },
+};
+
+export async function runAgentSelfTest(
+  agentId: string,
+  actorUid: string,
+): Promise<OrchestratorResponse> {
+  const spec = SELF_TEST_PAYLOADS[agentId] || { action: 'health_check', payload: {} };
+  return executeAgentInternal(
+    {
+      agentId,
+      action: spec.action,
+      actorUid,
+      payload: spec.payload,
+    },
+    0,
+  );
+}
+
+export async function runAllAgentSelfTests(actorUid: string): Promise<OrchestratorResponse[]> {
+  const states = listAgentStates();
+  const results: OrchestratorResponse[] = [];
+  for (const agent of states) {
+    // Run sequentially to avoid bursting Gemini rate limits during diagnostics
+    const res = await runAgentSelfTest(agent.agentId, actorUid);
+    results.push(res);
+  }
+  return results;
 }

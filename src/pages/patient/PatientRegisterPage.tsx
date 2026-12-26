@@ -5,9 +5,10 @@ import { LocationSelect } from '../../components/LocationSelect';
 import { useAuth } from '../../contexts/AuthContext';
 import { savePatientProfile } from '../../lib/firestoreDb';
 import { callAgentOrchestrator } from '../../lib/api';
+import { extractFriendlyErrorMessage } from '../../lib/logger';
 
 export function PatientRegisterPage() {
-  const { firebaseUser, patientProfile, refreshProfiles } = useAuth();
+  const { firebaseUser, patientProfile, refreshProfiles, resendVerificationEmail, reloadFirebaseUser } = useAuth();
   const navigate = useNavigate();
 
   const [fullName, setFullName] = useState('');
@@ -23,6 +24,7 @@ export function PatientRegisterPage() {
   const [medicalNotes, setMedicalNotes] = useState('');
 
   const [saving, setSaving] = useState(false);
+  const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
@@ -104,7 +106,7 @@ export function PatientRegisterPage() {
         setTimeout(() => navigate('/patient/find-hospital'), 900);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save registration details.');
+      setError(extractFriendlyErrorMessage(err, 'Could not save registration details.'));
     } finally {
       setSaving(false);
     }
@@ -121,6 +123,45 @@ export function PatientRegisterPage() {
             ? `Registered Patient ID: ${patientProfile.patientCode}. Keep your contact and emergency details current.`
             : 'Complete your patient profile to search hospitals, receive specialist navigation, and book appointments.'}
         </p>
+
+        {firebaseUser && !firebaseUser.emailVerified && (
+          <div className="mt-5 p-4 rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/30 text-sm text-amber-900 dark:text-amber-200 space-y-2">
+            <p>
+              Please verify your email address ({firebaseUser.email}) using the link we sent you before saving your patient profile or booking appointments.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={verifying}
+                onClick={async () => {
+                  setVerifying(true);
+                  setError(null);
+                  const res = await resendVerificationEmail();
+                  if (res.ok) setSuccessMsg(res.message);
+                  else setError(res.message);
+                  setVerifying(false);
+                }}
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-amber-300 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/40"
+              >
+                Resend Verification Email
+              </button>
+              <button
+                type="button"
+                disabled={verifying}
+                onClick={async () => {
+                  setVerifying(true);
+                  const verified = await reloadFirebaseUser();
+                  if (verified) setSuccessMsg('Email verified. You can now save your profile.');
+                  else setError('Your email is not verified yet. Please click the link in your inbox and try again.');
+                  setVerifying(false);
+                }}
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-700 text-white hover:bg-amber-800"
+              >
+                I&apos;ve Verified — Refresh
+              </button>
+            </div>
+          </div>
+        )}
 
         {error && (
           <div className="mt-5 p-4 rounded-xl border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 text-sm text-rose-800 dark:text-rose-200">

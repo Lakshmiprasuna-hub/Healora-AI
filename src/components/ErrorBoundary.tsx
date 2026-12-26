@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { logClientEvent } from '../lib/logger';
 
 interface Props {
   children: ReactNode;
@@ -15,12 +16,17 @@ export class ErrorBoundary extends Component<Props, State> {
     message: '',
   };
 
-  public static getDerivedStateFromError(error: Error): State {
-    return { hasError: true, message: error.message || 'An unexpected error occurred.' };
+  public static getDerivedStateFromError(_error: Error): State {
+    return {
+      hasError: true,
+      message: 'Something went wrong while loading this screen. Please reload the page to continue.',
+    };
   }
 
   public componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error('Uncaught UI error:', error, info);
+    logClientEvent('ui', 'ErrorBoundary', 'error', error.message || 'Uncaught UI error', {
+      hasStack: Boolean(info.componentStack),
+    });
   }
 
   public render() {

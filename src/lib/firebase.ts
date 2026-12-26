@@ -1,11 +1,28 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  browserSessionPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  setPersistence,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { logClientEvent } from './logger';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+
+// Ensure reliable session restoration across page refreshes
+export const authPersistenceReady = setPersistence(auth, browserLocalPersistence).catch(() =>
+  setPersistence(auth, browserSessionPersistence).catch((err) => {
+    logClientEvent('auth', 'firebase', 'warn', 'Unable to set preferred auth persistence', {
+      reason: err instanceof Error ? err.message : 'unsupported',
+    });
+  }),
+);
+
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
@@ -40,8 +57,9 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null,
 ): never {
+  const errMsg = error instanceof Error ? error.message : String(error);
   const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
+    error: errMsg,
     authInfo: {
       userId: auth.currentUser?.uid,
       email: auth.currentUser?.email,
@@ -57,7 +75,11 @@ export function handleFirestoreError(
     operationType,
     path,
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  logClientEvent('database', 'firestore', 'error', `${operationType} failed on ${path || 'unknown'}`, {
+    reason: errMsg,
+    signedIn: Boolean(auth.currentUser),
+    emailVerified: Boolean(auth.currentUser?.emailVerified),
+  });
   throw new Error(JSON.stringify(errInfo));
 }
 
@@ -67,7 +89,7 @@ export async function testConnection(): Promise<boolean> {
     return true;
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      logClientEvent('network', 'firestore', 'error', 'Firestore client appears offline.');
       return false;
     }
     // Permission denied on default-deny test doc still proves Firestore connectivity

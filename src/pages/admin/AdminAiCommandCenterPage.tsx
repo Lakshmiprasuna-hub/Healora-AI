@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { Activity, Play, RefreshCw } from 'lucide-react';
 import { AdminShell } from './AdminShell';
 import { useAuth } from '../../contexts/AuthContext';
 import {
@@ -8,15 +8,31 @@ import {
   listAgentLogsAdmin,
   updateAgentConfigState,
 } from '../../lib/firestoreDb';
-import { syncAdminAgentState } from '../../lib/api';
+import {
+  fetchAdminDiagnostics,
+  syncAdminAgentState,
+  syncBulkAgentStates,
+  testAllServerAgents,
+  testServerAgent,
+  type GeminiHealthStatus,
+  type OrchestrateApiResult,
+  type ServerDiagnosticEntry,
+} from '../../lib/api';
 import { formatTimestamp } from '../../lib/firebase';
-import type { AgentConfigRecord, AgentLogRecord, AgentStatus } from '../../types';
+import { extractFriendlyErrorMessage } from '../../lib/logger';
+import type { AgentConfigRecord, AgentDiagnosticsState, AgentLogRecord, AgentStatus } from '../../types';
 
 export function AdminAiCommandCenterPage() {
   const { firebaseUser } = useAuth();
   const [agents, setAgents] = useState<AgentConfigRecord[]>([]);
+  const [serverStates, setServerStates] = useState<Record<string, AgentDiagnosticsState>>({});
+  const [testResults, setTestResults] = useState<Record<string, OrchestrateApiResult>>({});
+  const [geminiHealth, setGeminiHealth] = useState<GeminiHealthStatus | null>(null);
+  const [serverLogs, setServerLogs] = useState<ServerDiagnosticEntry[]>([]);
   const [logs, setLogs] = useState<AgentLogRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [testingId, setTestingId] = useState<string | null>(null);
+  const [testingAll, setTestingAll] = useState(false);
   const [confirmTarget, setConfirmTarget] = useState<{ agent: AgentConfigRecord; nextStatus: AgentStatus } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -29,10 +45,26 @@ export function AdminAiCommandCenterPage() {
         listAgentConfigs(),
         listAgentLogsAdmin(),
       ]);
-      setAgents(cfgList.sort((a, b) => a.name.localeCompare(b.name)));
+      const sorted = cfgList.sort((a, b) => a.name.localeCompare(b.name));
+      setAgents(sorted);
       setLogs(logList);
+
+      // Keep server in-memory registry aligned with persisted Firestore states after server restarts
+      const [syncRes, diagRes] = await Promise.all([
+        syncBulkAgentStates(sorted.map((a) => ({ agentId: a.agentId, status: a.status }))),
+        fetchAdminDiagnostics(),
+      ]);
+      if (syncRes.ok && syncRes.agents) {
+        const map: Record<string, AgentDiagnosticsState> = {};
+        for (const s of syncRes.agents) map[s.agentId] = s;
+        setServerStates(map);
+      }
+      if (diagRes.ok) {
+        if (diagRes.gemini) setGeminiHealth(diagRes.gemini);
+        if (diagRes.logs) setServerLogs(diagRes.logs);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load agent command center.');
+      setError(extractFriendlyErrorMessage(err, 'Unable to load agent command center.'));
     } finally {
       setLoading(false);
     }
@@ -47,18 +79,16 @@ export function AdminAiCommandCenterPage() {
     setError(null);
     setNotice(null);
     try {
-      // Enforce on server registry first
       const srv = await syncAdminAgentState(agent.agentId, nextStatus);
       if (!srv.ok) {
         throw new Error(srv.error || 'Server rejected agent state change.');
       }
-      // Persist in Firestore
       await updateAgentConfigState(agent, nextStatus, firebaseUser.uid);
       setNotice(`${agent.name} is now ${nextStatus}. Backend enforcement updated immediately.`);
       setConfirmTarget(null);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Status update failed.');
+      setError(extractFriendlyErrorMessage(err, 'Status update failed.'));
       setConfirmTarget(null);
     }
   };
@@ -68,6 +98,69 @@ export function AdminAiCommandCenterPage() {
       setConfirmTarget({ agent, nextStatus });
     } else {
       void applyStatusChange(agent, nextStatus);
+    }
+  };
+
+  const handleTestOne = async (agent: AgentConfigRecord) => {
+    setTestingId(agent.agentId);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await testServerAgent(agent.agentId);
+      if (res.gemini) setGeminiHealth(res.gemini);
+      if (res.agent) {
+        setServerStates((prev) => ({ ...prev, [agent.agentId]: res.agent! }));
+      }
+      if (res.result) {
+        setTestResults((prev) => ({ ...prev, [agent.agentId]: res.result! }));
+        setNotice(
+          `${agent.name}: ${res.result.status.toUpperCase()} (${res.result.latencyMs} ms${
+            res.result.executionMode ? ` · ${res.result.executionMode}` : ''
+          })`,
+        );
+      } else {
+        setError(res.error || `Unable to test ${agent.name}.`);
+      }
+      const diagRes = await fetchAdminDiagnostics();
+      if (diagRes.ok && diagRes.logs) setServerLogs(diagRes.logs);
+    } catch (err) {
+      setError(extractFriendlyErrorMessage(err, 'Agent test failed.'));
+    } finally {
+      setTestingId(null);
+    }
+  };
+
+  const handleTestAll = async () => {
+    setTestingAll(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await testAllServerAgents();
+      if (!res.ok || !res.results) {
+        setError(res.error || 'Full agent diagnostic run failed.');
+        return;
+      }
+      const map: Record<string, OrchestrateApiResult> = {};
+      for (const r of res.results) map[r.agentId] = r;
+      setTestResults(map);
+      if (res.agents) {
+        const stateMap: Record<string, AgentDiagnosticsState> = {};
+        for (const s of res.agents) stateMap[s.agentId] = s;
+        setServerStates(stateMap);
+      }
+      if (res.gemini) setGeminiHealth(res.gemini);
+      const passed = res.results.filter((r) => r.ok).length;
+      const blocked = res.results.filter((r) => r.status === 'blocked').length;
+      const failed = res.results.filter((r) => r.status === 'failed').length;
+      setNotice(
+        `Diagnostics complete across ${res.results.length} agents: ${passed} working, ${blocked} paused/disabled, ${failed} error.`,
+      );
+      const diagRes = await fetchAdminDiagnostics();
+      if (diagRes.ok && diagRes.logs) setServerLogs(diagRes.logs);
+    } catch (err) {
+      setError(extractFriendlyErrorMessage(err, 'Full diagnostic run failed.'));
+    } finally {
+      setTestingAll(false);
     }
   };
 
@@ -81,6 +174,17 @@ export function AdminAiCommandCenterPage() {
     };
   };
 
+  const getDisplayStatus = (agent: AgentConfigRecord): { label: string; colorClass: string } => {
+    const srv = serverStates[agent.agentId];
+    const lastTest = testResults[agent.agentId];
+    if (agent.status === 'paused') return { label: 'PAUSED', colorClass: 'text-amber-700 dark:text-amber-400' };
+    if (agent.status === 'disabled') return { label: 'DISABLED', colorClass: 'text-rose-700 dark:text-rose-400' };
+    if (lastTest?.status === 'failed' || (srv?.lastError && srv.failureCount > srv.successCount)) {
+      return { label: 'ERROR', colorClass: 'text-rose-700 dark:text-rose-400' };
+    }
+    return { label: 'ACTIVE', colorClass: 'text-emerald-700 dark:text-emerald-400' };
+  };
+
   return (
     <AdminShell breadcrumb="AI Command Center">
       <div className="space-y-8">
@@ -90,18 +194,58 @@ export function AdminAiCommandCenterPage() {
               AI Command Center
             </h1>
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-              Pause, resume, enable, or disable any of the 12 backend agents. Pausing or disabling immediately blocks execution on the server.
+              Monitor, test, pause, or disable all 12 backend agents. Status changes enforce immediately on the server.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => void load()}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>Refresh Feed</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={testingAll || loading}
+              onClick={() => void handleTestAll()}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-sky-700 text-white hover:bg-sky-800 disabled:opacity-60 whitespace-nowrap"
+            >
+              <Activity className="w-3.5 h-3.5" />
+              <span>{testingAll ? 'Testing All...' : 'Test All 12 Agents'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void load()}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Refresh Feed</span>
+            </button>
+          </div>
         </div>
+
+        {/* Live AI Backend Status */}
+        {geminiHealth && (
+          <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div>
+              <span className="font-semibold text-slate-900 dark:text-white">Gemini AI Backend: </span>
+              <span
+                className={
+                  geminiHealth.status === 'ready'
+                    ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                    : geminiHealth.status === 'cooldown'
+                    ? 'text-amber-700 dark:text-amber-400 font-semibold'
+                    : 'text-rose-700 dark:text-rose-400 font-semibold'
+                }
+              >
+                {geminiHealth.status === 'ready'
+                  ? 'Connected & Ready'
+                  : geminiHealth.status === 'cooldown'
+                  ? `Cooldown (${geminiHealth.cooldownSeconds}s) — serving built-in fallback`
+                  : geminiHealth.status === 'unconfigured'
+                  ? 'Not Configured — serving built-in fallback'
+                  : 'Authentication Error — serving built-in fallback'}
+              </span>
+              {geminiHealth.lastError && (
+                <p className="mt-1 text-slate-500 dark:text-slate-400">{geminiHealth.lastError}</p>
+              )}
+            </div>
+          </div>
+        )}
 
         {notice && (
           <div className="p-4 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-sm text-emerald-800 dark:text-emerald-200">
@@ -120,6 +264,10 @@ export function AdminAiCommandCenterPage() {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {agents.map((agent) => {
               const stats = getCountsForAgent(agent.agentId);
+              const badge = getDisplayStatus(agent);
+              const srv = serverStates[agent.agentId];
+              const lastTest = testResults[agent.agentId];
+              const mode = lastTest?.executionMode || srv?.lastExecutionMode;
               return (
                 <div
                   key={agent.agentId}
@@ -130,16 +278,8 @@ export function AdminAiCommandCenterPage() {
                       <span className="font-mono text-slate-500 dark:text-slate-400 truncate">
                         {agent.agentId}
                       </span>
-                      <span
-                        className={`font-semibold shrink-0 ${
-                          agent.status === 'active'
-                            ? 'text-emerald-700 dark:text-emerald-400'
-                            : agent.status === 'paused'
-                            ? 'text-amber-700 dark:text-amber-400'
-                            : 'text-rose-700 dark:text-rose-400'
-                        }`}
-                      >
-                        {agent.status.toUpperCase()}
+                      <span className={`font-semibold shrink-0 ${badge.colorClass}`}>
+                        {badge.label}
                       </span>
                     </div>
                     <h2 className="mt-2 text-base font-semibold text-slate-900 dark:text-white">
@@ -148,24 +288,44 @@ export function AdminAiCommandCenterPage() {
                     <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                       {agent.purpose}
                     </p>
-                    <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center gap-4 text-xs tabular-nums text-slate-600 dark:text-slate-400">
-                      <span>OK: {stats.success}</span>
-                      <span>Fail: {stats.failed}</span>
+                    <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums text-slate-600 dark:text-slate-400">
+                      <span>OK: {stats.success + (srv?.successCount || 0)}</span>
+                      <span>Fail: {stats.failed + (srv?.failureCount || 0)}</span>
                       <span>Blocked: {stats.blocked}</span>
+                      {mode && (
+                        <span className="text-sky-700 dark:text-sky-400 font-medium">
+                          Mode: {mode === 'ai' ? 'Gemini AI' : mode === 'deterministic' ? 'Rule Engine' : 'Fallback'}
+                        </span>
+                      )}
                     </div>
-                    {stats.lastLog && (
+                    {lastTest && (
+                      <p className="mt-2 text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-950/60 p-2 rounded-lg">
+                        <span className="font-semibold">{lastTest.latencyMs} ms:</span>{' '}
+                        {lastTest.error || lastTest.summary}
+                      </p>
+                    )}
+                    {!lastTest && stats.lastLog && (
                       <p className="mt-2 text-xs text-slate-500 dark:text-slate-400 truncate">
                         Last: {stats.lastLog.summary}
                       </p>
                     )}
-                    {stats.lastLog?.errorMessage && (
+                    {(srv?.lastError || stats.lastLog?.errorMessage) && !lastTest && (
                       <p className="mt-1 text-xs text-rose-600 dark:text-rose-400 truncate">
-                        Error: {stats.lastLog.errorMessage}
+                        Error: {srv?.lastError || stats.lastLog?.errorMessage}
                       </p>
                     )}
                   </div>
 
                   <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={testingId === agent.agentId || testingAll}
+                      onClick={() => void handleTestOne(agent)}
+                      className="inline-flex items-center justify-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg border border-sky-300 dark:border-sky-800 text-sky-700 dark:text-sky-300 hover:bg-sky-50 dark:hover:bg-sky-950/40 disabled:opacity-60"
+                    >
+                      <Play className="w-3 h-3" />
+                      <span>{testingId === agent.agentId ? '...' : 'Test'}</span>
+                    </button>
                     {agent.status !== 'active' && (
                       <button
                         type="button"
@@ -243,6 +403,55 @@ export function AdminAiCommandCenterPage() {
                       </td>
                       <td className="py-2.5 px-4 text-right tabular-nums whitespace-nowrap">{log.latencyMs} ms</td>
                       <td className="py-2.5 px-4 max-w-xs truncate">{log.errorMessage || log.summary}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        {/* Structured Server Diagnostics (Admin-only, secrets redacted) */}
+        <div>
+          <h2 className="text-lg font-semibold text-slate-900 dark:text-white mb-3">
+            Structured Server Events ({serverLogs.length})
+          </h2>
+          {serverLogs.length === 0 ? (
+            <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-500">
+              No server events logged in this session yet.
+            </div>
+          ) : (
+            <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+              <table className="w-full text-xs text-left">
+                <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                  <tr>
+                    <th className="py-2.5 px-4 font-medium">Timestamp</th>
+                    <th className="py-2.5 px-4 font-medium">Category</th>
+                    <th className="py-2.5 px-4 font-medium">Module</th>
+                    <th className="py-2.5 px-4 font-medium">Status</th>
+                    <th className="py-2.5 px-4 font-medium">Message</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {serverLogs.slice(0, 25).map((entry, idx) => (
+                    <tr key={`${entry.timestamp}-${idx}`}>
+                      <td className="py-2 px-4 whitespace-nowrap tabular-nums">{formatTimestamp(entry.timestamp)}</td>
+                      <td className="py-2 px-4 font-mono whitespace-nowrap">{entry.category}</td>
+                      <td className="py-2 px-4 font-mono whitespace-nowrap">{entry.module}</td>
+                      <td className="py-2 px-4 font-semibold whitespace-nowrap">
+                        <span
+                          className={
+                            entry.status === 'ok'
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : entry.status === 'warn'
+                              ? 'text-amber-700 dark:text-amber-400'
+                              : 'text-rose-700 dark:text-rose-400'
+                          }
+                        >
+                          {entry.status.toUpperCase()}
+                        </span>
+                      </td>
+                      <td className="py-2 px-4 max-w-md truncate">{entry.message}</td>
                     </tr>
                   ))}
                 </tbody>

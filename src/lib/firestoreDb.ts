@@ -808,18 +808,18 @@ export async function registerDoctor(
       recipientId: uid,
       recipientRole: 'doctor',
       title: 'Doctor Registration Submitted',
-      message: `Your profile for ${data.hospitalName || 'selected hospital'} is pending administrator credential verification before accessing patient records.`,
+      message: `Your profile for ${data.hospitalName || 'selected hospital'} is pending administrator credential verification before accessing patient records.`.slice(0, 800),
       type: 'registration',
       emailStatus: 'not_configured',
-    });
+    }).catch(() => null);
     await logAudit({
       action: 'doctor_registered_pending',
       actorUid: uid,
       actorRole: 'doctor',
       targetType: 'doctor',
       targetId: uid,
-      details: `${data.fullName} (${data.specialization})`,
-    });
+      details: `${data.fullName} (${data.specialization})`.slice(0, 500),
+    }).catch(() => null);
     const snap = await getDoc(ref);
     return { id: snap.id, ...(snap.data() as Omit<DoctorRecord, 'id'>) };
   } catch (error) {
@@ -1067,6 +1067,13 @@ export async function bookAppointmentAtomic(input: {
   const slotRef = doc(db, 'appointmentSlots', slotKey);
 
   try {
+    const safePatientName = (input.patientName || 'Patient').trim().slice(0, 120) || 'Patient';
+    const safeDoctorName = (input.doctorName || 'Doctor').trim().slice(0, 120) || 'Doctor';
+    const safeHospitalName = (input.hospitalName || '').trim().slice(0, 160);
+    const safeSpecialization = (input.doctorSpecialization || '').trim().slice(0, 120);
+    const safePatientCode = (input.patientCode || '').trim().slice(0, 40);
+    const safeSlotTime = (input.slotTime || '').trim().slice(0, 40);
+
     await runTransaction(db, async (tx) => {
       const slotSnap = await tx.get(slotRef);
       if (slotSnap.exists() && slotSnap.data()?.status === 'booked') {
@@ -1077,7 +1084,7 @@ export async function bookAppointmentAtomic(input: {
         doctorId: input.doctorId,
         hospitalId: input.hospitalId,
         date: input.date,
-        slotTime: input.slotTime,
+        slotTime: safeSlotTime,
         appointmentId,
         patientId: input.patientId,
         status: 'booked',
@@ -1087,18 +1094,18 @@ export async function bookAppointmentAtomic(input: {
       tx.set(aptRef, {
         appointmentCode: appointmentId,
         patientId: input.patientId,
-        patientCode: input.patientCode || '',
-        patientName: input.patientName,
+        patientCode: safePatientCode,
+        patientName: safePatientName,
         hospitalId: input.hospitalId,
-        hospitalName: input.hospitalName,
+        hospitalName: safeHospitalName,
         doctorId: input.doctorId,
-        doctorName: input.doctorName,
-        doctorSpecialization: input.doctorSpecialization,
+        doctorName: safeDoctorName,
+        doctorSpecialization: safeSpecialization,
         date: input.date,
-        slotTime: input.slotTime,
+        slotTime: safeSlotTime,
         slotKey,
         consultationType: input.consultationType,
-        consultationFee: input.consultationFee,
+        consultationFee: Math.max(0, Math.min(1000000, Number(input.consultationFee) || 0)),
         symptoms: input.symptoms.slice(0, 1500),
         selectedSymptoms: Array.isArray(input.selectedSymptoms) ? input.selectedSymptoms.slice(0, 40) : [],
         aiSummary: (input.aiSummary || '').slice(0, 1500),
@@ -1111,26 +1118,26 @@ export async function bookAppointmentAtomic(input: {
       });
     });
 
-    // Notify patient and doctor
+    // Notify patient and doctor (non-blocking so secondary writes never fail a committed booking)
     if (!input.skipPatientNotification) {
       await createNotification({
         recipientId: input.patientId,
         recipientRole: 'patient',
         title: 'Appointment Requested',
-        message: `Your appointment (${appointmentId}) with ${input.doctorName} on ${input.date} at ${input.slotTime} is confirmed as pending hospital review.`,
+        message: `Your appointment (${appointmentId}) with ${safeDoctorName} on ${input.date} at ${safeSlotTime} is confirmed as pending hospital review.`.slice(0, 800),
         type: 'appointment_booked',
         emailStatus: 'not_configured',
-      });
+      }).catch(() => null);
     }
 
     await createNotification({
       recipientId: input.doctorId,
       recipientRole: 'doctor',
       title: 'New Appointment Request',
-      message: `${input.patientName} requested an appointment (${appointmentId}) on ${input.date} at ${input.slotTime}.`,
+      message: `${safePatientName} requested an appointment (${appointmentId}) on ${input.date} at ${safeSlotTime}.`.slice(0, 800),
       type: 'appointment_request',
       emailStatus: 'not_configured',
-    });
+    }).catch(() => null);
 
     await logAudit({
       action: 'appointment_booked',
@@ -1138,8 +1145,8 @@ export async function bookAppointmentAtomic(input: {
       actorRole: 'patient',
       targetType: 'appointment',
       targetId: appointmentId,
-      details: `${input.doctorName} on ${input.date} ${input.slotTime}`,
-    });
+      details: `${safeDoctorName} on ${input.date} ${safeSlotTime}`.slice(0, 500),
+    }).catch(() => null);
 
     const created = await getDoc(aptRef);
     return { id: created.id, ...(created.data() as Omit<AppointmentRecord, 'id'>) };
@@ -1396,31 +1403,39 @@ export async function submitInsuranceInfo(
 ): Promise<string> {
   const id = makeSafeId('INS');
   try {
+    const safeProvider = input.provider.trim().slice(0, 140);
     await setDoc(doc(db, 'insuranceSubmissions', id), {
       ...input,
+      provider: safeProvider,
+      policyNumber: input.policyNumber.trim().slice(0, 80),
+      policyholderName: input.policyholderName.trim().slice(0, 120),
+      memberId: input.memberId.trim().slice(0, 80),
+      policyDetails: (input.policyDetails || '').slice(0, 1000),
+      documentName: (input.documentName || '').slice(0, 200),
+      extractedSummary: (input.extractedSummary || '').slice(0, 1000),
       missingFields: input.missingFields.slice(0, 20),
       reviewStatus: 'submitted',
       confirmedCoverageAmount: 0,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    await updateAppointmentInsuranceChoice(input.appointmentId, 'eligible');
+    await updateAppointmentInsuranceChoice(input.appointmentId, 'eligible').catch(() => null);
     await createNotification({
       recipientId: input.patientId,
       recipientRole: 'patient',
       title: 'Insurance Details Submitted',
-      message: `Your insurance submission (${id}) for ${input.provider} is awaiting hospital staff review. Coverage is not confirmed until verified by the hospital or insurer.`,
+      message: `Your insurance submission (${id}) for ${safeProvider} is awaiting hospital staff review. Coverage is not confirmed until verified by the hospital or insurer.`.slice(0, 800),
       type: 'insurance_submitted',
       emailStatus: 'not_configured',
-    });
+    }).catch(() => null);
     await logAudit({
       action: 'insurance_submitted',
       actorUid: input.patientId,
       actorRole: 'patient',
       targetType: 'insuranceSubmission',
       targetId: id,
-      details: input.provider,
-    });
+      details: safeProvider,
+    }).catch(() => null);
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `insuranceSubmissions/${id}`);
@@ -1465,20 +1480,21 @@ export async function createInvoiceForAppointment(input: {
   const id = makeSafeId('INV');
   const today = new Date().toISOString().slice(0, 10);
   try {
+    const safeAmount = Math.max(0, Number(input.totalAmount) || 0);
     await setDoc(doc(db, 'invoices', id), {
       invoiceCode: id,
       patientId: input.patientId,
       appointmentId: input.appointmentId,
       hospitalId: input.hospitalId,
-      hospitalName: input.hospitalName,
+      hospitalName: (input.hospitalName || '').trim().slice(0, 160),
       issuedDate: today,
       currency: 'INR',
-      totalAmount: input.totalAmount,
+      totalAmount: safeAmount,
       confirmedInsuranceAmount: 0,
       paidAmount: 0,
-      dueAmount: input.totalAmount,
+      dueAmount: safeAmount,
       status: input.underInsuranceReview ? 'Under Insurance Review' : 'Pending',
-      description: input.description.slice(0, 300),
+      description: (input.description || '').slice(0, 300),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });

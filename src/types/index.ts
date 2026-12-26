@@ -364,8 +364,23 @@ export interface SymptomAnalysisResult {
 
 export interface IntegrationHealth {
   geminiConfigured: boolean;
+  geminiStatus?: 'ready' | 'cooldown' | 'unconfigured' | 'error';
+  geminiCooldownSeconds?: number;
   emailConfigured: boolean;
   paymentsConfigured: boolean;
   mapsConfigured: boolean;
   emailFromConfigured: boolean;
+}
+
+export interface AgentDiagnosticsState {
+  agentId: string;
+  name: string;
+  purpose?: string;
+  status: AgentStatus;
+  successCount: number;
+  failureCount: number;
+  pendingCount: number;
+  lastActivityAt: string | null;
+  lastError: string | null;
+  lastExecutionMode?: 'ai' | 'fallback' | 'deterministic' | null;
 }

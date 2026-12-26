@@ -1,6 +1,8 @@
 import { AI_AGENT_DEFINITIONS } from '../src/data/agentDefinitions';
 import type { AgentStatus } from '../src/types';
 
+export type AgentExecutionMode = 'ai' | 'fallback' | 'deterministic';
+
 export interface ServerAgentState {
   agentId: string;
   name: string;
@@ -11,6 +13,7 @@ export interface ServerAgentState {
   pendingCount: number;
   lastActivityAt: string | null;
   lastError: string | null;
+  lastExecutionMode: AgentExecutionMode | null;
 }
 
 const agentMap = new Map<string, ServerAgentState>();
@@ -26,6 +29,7 @@ for (const def of AI_AGENT_DEFINITIONS) {
     pendingCount: 0,
     lastActivityAt: null,
     lastError: null,
+    lastExecutionMode: null,
   });
 }
 
@@ -58,6 +62,7 @@ export function recordAgentOutcome(
   agentId: string,
   outcome: 'success' | 'failed',
   errorMessage?: string,
+  executionMode?: AgentExecutionMode,
 ): void {
   const existing = agentMap.get(agentId);
   if (existing) {
@@ -65,6 +70,7 @@ export function recordAgentOutcome(
     if (outcome === 'success') {
       existing.successCount += 1;
       existing.lastError = null;
+      if (executionMode) existing.lastExecutionMode = executionMode;
     } else {
       existing.failureCount += 1;
       existing.lastError = errorMessage || 'Unknown execution error';

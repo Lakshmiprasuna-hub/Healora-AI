@@ -1,69 +1,42 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, KeyRound, Lock, Mail, Stethoscope } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import { APP_CONFIG } from '../../config/brand';
 import { useAuth } from '../../contexts/AuthContext';
 
 export function DoctorLoginPage() {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [resetMode, setResetMode] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
 
-  const { signInForRole, signInDoctorWithEmail, resetDoctorPassword, clearAuthError } = useAuth();
+  const {
+    signInForRole,
+    popupBlockedRole,
+    pendingRedirectPath,
+    clearPendingRedirectPath,
+    clearAuthError,
+  } = useAuth();
   const navigate = useNavigate();
 
-  const handleGoogleSignIn = async () => {
+  useEffect(() => {
+    if (pendingRedirectPath) {
+      const target = pendingRedirectPath;
+      clearPendingRedirectPath();
+      navigate(target, { replace: true });
+    }
+  }, [pendingRedirectPath, clearPendingRedirectPath, navigate]);
+
+  const handleGoogleSignIn = async (useRedirect = false) => {
+    if (submitting) return;
     setLocalError(null);
-    setNotice(null);
     clearAuthError();
     setSubmitting(true);
     try {
-      const res = await signInForRole('doctor');
+      const res = await signInForRole('doctor', { useRedirect });
+      if (res.redirecting) return;
       if (res.ok) {
-        navigate(res.redirect);
-      } else {
-        setLocalError(res.error || 'Unable to sign in with Google.');
-      }
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    setLocalError(null);
-    setNotice(null);
-    clearAuthError();
-
-    if (resetMode) {
-      if (!email.trim()) {
-        setLocalError('Enter your registered email address first.');
-        return;
-      }
-      setSubmitting(true);
-      try {
-        const res = await resetDoctorPassword(email);
-        if (res.ok) {
-          setNotice(res.message);
-        } else {
-          setLocalError(res.message);
-        }
-      } finally {
-        setSubmitting(false);
-      }
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      const res = await signInDoctorWithEmail(email, password);
-      if (res.ok) {
-        navigate(res.redirect);
-      } else {
-        setLocalError(res.error || 'Unable to sign in.');
+        navigate('/doctor/appointments', { replace: true });
+      } else if (!res.cancelled && res.error) {
+        setLocalError(res.error);
       }
     } finally {
       setSubmitting(false);
@@ -88,150 +61,66 @@ export function DoctorLoginPage() {
       </header>
 
       <main className="flex-1 flex items-center justify-center px-4 py-12">
-        <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-7 sm:p-8 space-y-6">
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-teal-50 dark:bg-teal-950/70 text-teal-700 dark:text-teal-400 flex items-center justify-center shrink-0">
-              <Stethoscope className="w-5 h-5" />
-            </div>
-            <div>
+        <div className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+          <div className="aspect-[16/10] overflow-hidden bg-slate-100 dark:bg-slate-800">
+            <img
+              src={APP_CONFIG.assets.portalDoctor}
+              alt="Doctor in a white coat in a hospital corridor"
+              className="w-full h-full object-cover object-top"
+            />
+          </div>
+          <div className="p-6 sm:p-7 space-y-5">
+            <div className="text-center">
               <h1 className="text-xl font-bold text-slate-900 dark:text-white">
-                {resetMode ? 'Reset Doctor Password' : 'Doctor Sign In'}
+                Doctor Portal
               </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                {resetMode
-                  ? 'Enter your email address to receive a password reset link.'
-                  : 'Sign in using your registered doctor email and password.'}
+              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                Sign in with your Google account to continue.
               </p>
             </div>
-          </div>
 
-          {localError && (
-            <div className="p-3.5 rounded-xl border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-800 dark:text-rose-200 leading-relaxed">
-              {localError}
-            </div>
-          )}
-
-          {notice && (
-            <div className="p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-xs text-emerald-800 dark:text-emerald-200 leading-relaxed">
-              {notice}
-            </div>
-          )}
-
-          {!resetMode && (
-            <div className="space-y-4">
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={handleGoogleSignIn}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-lg bg-sky-700 text-white hover:bg-sky-800 disabled:opacity-60 transition-colors"
-              >
-                <Stethoscope className="w-4 h-4" />
-                <span>{submitting ? 'Signing in...' : 'Continue as Doctor with Google'}</span>
-              </button>
-              <div className="flex items-center gap-3 text-[11px] uppercase tracking-wider text-slate-400">
-                <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
-                <span>or email &amp; password</span>
-                <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
-              </div>
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} autoComplete="on" className="space-y-4">
-            <div>
-              <label htmlFor="doctor-email" className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Email Address
-              </label>
-              <div className="relative">
-                <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  id="doctor-email"
-                  type="email"
-                  required
-                  autoComplete="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Enter your email address"
-                  className="w-full pl-9 pr-3.5 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
-                />
-              </div>
-            </div>
-
-            {!resetMode && (
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label htmlFor="doctor-password" className="block text-sm font-medium text-slate-700 dark:text-slate-300">
-                    Password
-                  </label>
+            {localError && (
+              <div className="p-3.5 rounded-xl border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-800 dark:text-rose-200 text-center space-y-2">
+                <p>{localError}</p>
+                {popupBlockedRole === 'doctor' && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setResetMode(true);
-                      setLocalError(null);
-                      setNotice(null);
-                    }}
-                    className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline"
+                    disabled={submitting}
+                    onClick={() => void handleGoogleSignIn(true)}
+                    className="font-semibold underline text-teal-700 dark:text-teal-300"
                   >
-                    Forgot password?
+                    Use redirect sign-in instead
                   </button>
-                </div>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    id="doctor-password"
-                    type="password"
-                    required
-                    minLength={6}
-                    autoComplete="current-password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Enter your password"
-                    className="w-full pl-9 pr-3.5 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
-                  />
-                </div>
+                )}
               </div>
             )}
 
             <button
-              type="submit"
+              type="button"
               disabled={submitting}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-lg bg-teal-700 text-white hover:bg-teal-800 disabled:opacity-60 transition-colors"
+              onClick={() => void handleGoogleSignIn(false)}
+              className="w-full inline-flex items-center justify-center gap-2.5 px-4 py-3 text-sm font-semibold rounded-lg bg-teal-700 text-white hover:bg-teal-800 disabled:opacity-60 transition-colors"
             >
-              <KeyRound className="w-4 h-4" />
-              <span>
-                {submitting
-                  ? resetMode ? 'Sending...' : 'Signing in...'
-                  : resetMode ? 'Send Reset Link' : 'Sign In'}
-              </span>
+              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="currentColor"
+                  d="M21.35 11.1h-9.18v2.98h5.27c-.23 1.23-.92 2.27-1.96 2.96v2.46h3.17c1.86-1.71 2.93-4.23 2.93-7.21 0-.4-.04-.8-.1-1.19h-.13Z"
+                />
+                <path
+                  fill="currentColor"
+                  d="M12.17 22c2.65 0 4.88-.88 6.51-2.38l-3.17-2.46c-.88.59-2.01.94-3.34.94-2.57 0-4.74-1.73-5.52-4.06H3.38v2.55A9.99 9.99 0 0 0 12.17 22Z"
+                />
+                <path
+                  fill="currentColor"
+                  d="M6.65 14.04a5.98 5.98 0 0 1 0-3.81V7.68H3.38a9.99 9.99 0 0 0 0 8.91l3.27-2.55Z"
+                />
+                <path
+                  fill="currentColor"
+                  d="M12.17 6.17c1.44 0 2.74.5 3.76 1.47l2.82-2.82C17.04 3.23 14.82 2.27 12.17 2.27A9.99 9.99 0 0 0 3.38 7.68l3.27 2.55c.78-2.33 2.95-4.06 5.52-4.06Z"
+                />
+              </svg>
+              <span>{submitting ? 'Signing in...' : 'Sign In with Google'}</span>
             </button>
-
-            {resetMode && (
-              <button
-                type="button"
-                onClick={() => {
-                  setResetMode(false);
-                  setLocalError(null);
-                  setNotice(null);
-                }}
-                className="w-full py-2 text-xs font-medium text-slate-600 dark:text-slate-300 hover:underline"
-              >
-                Back to Sign In
-              </button>
-            )}
-          </form>
-
-          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 text-center space-y-2">
-            <p className="text-xs text-slate-600 dark:text-slate-400">
-              New Doctor?{' '}
-              <Link
-                to="/doctor/register"
-                className="font-semibold text-teal-700 dark:text-teal-400 hover:underline"
-              >
-                Register Here
-              </Link>
-            </p>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Only administrator-approved doctors can access patient appointment records.
-            </p>
           </div>
         </div>
       </main>
